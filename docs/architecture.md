@@ -1,0 +1,77 @@
+# Architecture
+
+ShivPanel is designed to stay small and predictable on low-RAM VPS servers by avoiding Apache, external database servers, and heavy web stacks.
+
+## Request & Mail Flow
+
+```mermaid
+flowchart LR
+    Client["Browser / Mail Client"] -->|"25, 465, 993 (SMTP/IMAPS)"| Mox["Mox Mail Server"]
+    Client -->|"80, 443 (HTTP/HTTPS + ACME)"| Mox
+
+    Mox -->|"/admin/ & /webmail/"| MoxUI["Mox Built-in Web UI"]
+    Mox -->|"panel_domain /panel/*"| Panel["ShivPanel (127.0.0.1:8090)"]
+    Mox -->|"website domains/*"| Nginx["nginx-light (127.0.0.1:8088)"]
+
+    Panel -->|"CLI (shell=False)"| Mox
+    Panel -->|"writes vhost + reload"| Nginx
+    Panel -->|"read/write"| PanelDB[("panel.db (SQLite)")]
+    Panel -->|"manage"| SiteDBs[("/srv/databases/*.db")]
+
+    Nginx -->|"static files"| WebRoot[("/var/www/<domain>/public")]
+    Nginx -->|"*.php (FastCGI socket)"| PHP["PHP-FPM (pm = ondemand)"]
+    Nginx -->|"proxy_pass"| Upstream["Local App / Container"]
+    PHP -->|"WAL mode"| SiteDBs
+```
+
+## Port Map
+
+| Port | Bind | Service | Purpose |
+| --- | --- | --- | --- |
+| `25` | public | Mox | Inbound/outbound SMTP |
+| `80` | public | Mox | HTTP redirects & Let's Encrypt ACME HTTP-01 |
+| `443` | public | Mox | HTTPS termination & ACME TLS-ALPN-01 |
+| `465` | public | Mox | Authenticated SMTPS submission |
+| `993` | public | Mox | IMAPS mail access |
+| `8088` | `127.0.0.1` | Nginx | Internal static/PHP/reverse-proxy listener |
+| `8090` | `127.0.0.1` | ShivPanel | Internal panel web UI & REST API |
+| `53` | `127.0.0.1` | Unbound *(optional)* | Local DNSSEC-verifying resolver |
+
+Both internal ports are configurable via `NGINX_PORT` and `PANEL_PORT` in `config.env`.
+
+## Filesystem Layout
+
+| Path | Permissions | Description |
+| --- | --- | --- |
+| `/opt/shivpanel/app.py` | `0755` | ShivPanel backend & API |
+| `/opt/shivpanel/index.html` | `0644` | Single-file web UI |
+| `/opt/shivpanel/config.json` | `0640` | Generated runtime config |
+| `/opt/shivpanel/data/panel.db` | `0600` | Auth hashes, session secret, API key hash, sites table |
+| `/opt/shivpanel/install-summary.txt` | `0600` | Initial credentials & DNS checklist |
+| `/home/mox/mox` | `0755` (`mox:mox`) | Mox binary |
+| `/home/mox/config/domains.conf` | `0640` (`mox:root`) | Mail domains & managed `WebHandlers` blocks |
+| `/home/mox/config/webadmin.css` | `0640` (`mox:root`) | Custom Mox admin theme |
+| `/home/mox/config/webmail.css` | `0640` (`mox:root`) | Custom Mox webmail theme |
+| `/etc/nginx/sites-available/sp-*.conf` | — | Managed per-site Nginx vhosts |
+| `/var/www/<domain>/public/` | `www-data:www-data` | Static / PHP document root |
+| `/srv/databases/<name>.db` | `0664` (`www-data:www-data`, dir `2775`) | SQLite 3 databases (WAL mode) |
+
+## How Config Syncing Works
+
+### Mox `WebHandlers`
+`install.sh` manages a marked block inside `/home/mox/config/domains.conf`:
+
+- `# >>> SHIVPANEL_CORE_START` … `# <<< SHIVPANEL_CORE_END` — routes `/admin/` and `/webmail/` on `mail_host`, and `/panel/` on `panel_domain`.
+
+When you add, toggle, or remove a website in ShivPanel, `panel/app.py` manages a second marked block:
+
+- `# >>> SHIVPANEL_SITES_START` … `# <<< SHIVPANEL_SITES_END` — forwards each active website domain to `http://127.0.0.1:<nginx_port>`.
+
+Before applying changes, ShivPanel backs up `domains.conf`, runs `nginx -t` and `mox config test`, rolls back if validation fails, and triggers a delayed `systemctl restart mox.service` so the current HTTP response completes cleanly.
+
+## Low-RAM Tuning Choices
+
+- **Nginx**: `nginx-light` package (minimal compiled modules), no public TLS duplication.
+- **PHP-FPM**: `pm = ondemand`, `pm.max_children = 10`, `pm.process_idle_timeout = 10s` (tuned by `install.sh`).
+- **SQLite 3**: WAL journal mode for concurrent reads/writes without a resident DB daemon.
+- **ShivPanel**: Python 3 stdlib only (`ThreadingHTTPServer`), no Gunicorn/uWSGI/Node/Redis/Celery.

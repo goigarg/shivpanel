@@ -1,0 +1,462 @@
+/* Modern Webmail Theme for Mox (Gmail / Proton Mail inspired)
+ * Uses html:root specificity to override Mox's JS-injected :root variables cleanly.
+ * Preserves Mox's pane resizing, threading, drag-and-drop, and keyboard shortcuts.
+ */
+
+html:root {
+	color-scheme: light dark;
+
+	/* Core surfaces */
+	--color: #111827;
+	--colorMild: #4b5563;
+	--colorMilder: #6b7280;
+	--backgroundColor: #ffffff;
+	--backgroundColorMild: #f9fafb;
+	--backgroundColorMilder: #f3f4f6;
+	--borderColor: #e5e7eb;
+	--mailboxesTopBackgroundColor: #f6f8fc;
+	--msglistBackgroundColor: #ffffff;
+	--boxShadow: 0 12px 32px rgba(17, 24, 39, 0.12), 0 2px 6px rgba(17, 24, 39, 0.06);
+
+	/* Controls */
+	--buttonBackground: #ffffff;
+	--buttonBorderColor: #d1d5db;
+	--buttonHoverBackground: #f3f4f6;
+
+	/* Overlays & popups */
+	--overlayOpaqueBackgroundColor: #eef2ff;
+	--overlayBackgroundColor: rgba(17, 24, 39, 0.35);
+	--popupColor: #111827;
+	--popupBackgroundColor: #ffffff;
+	--popupBorderColor: #e5e7eb;
+
+	/* Highlights & active states */
+	--highlightBackground: #e0e7ff;
+	--highlightBorderColor: #4f46e5;
+	--highlightBackgroundHover: #c7d2fe;
+
+	--mailboxActiveBackground: #e0e7ff;
+	--mailboxHoverBackgroundColor: #e9edf5;
+	--msgItemActiveBackground: #eef2ff;
+	--msgItemHoverBackgroundColor: #f8fafc;
+	--msgItemFocusBorderColor: #6366f1;
+
+	/* Semantic colors */
+	--buttonTristateOnBackground: #dcfce7;
+	--buttonTristateOffBackground: #fee2e2;
+	--warningBackgroundColor: #fef3c7;
+	--successBackground: #dcfce7;
+	--emphasisBackground: #6b7280;
+
+	--underlineGreen: #16a34a;
+	--underlineRed: #dc2626;
+	--underlineBlue: #4f46e5;
+	--underlineGrey: #9ca3af;
+
+	/* Quoted text & links */
+	--quoted1Color: #4338ca;
+	--quoted2Color: #0f766e;
+	--quoted3Color: #9333ea;
+	--scriptSwitchUnderlineColor: #d97706;
+	--linkColor: #4f46e5;
+	--linkVisitedColor: #6d28d9;
+
+	/* Custom accent tokens */
+	--wm-accent: #4f46e5;
+	--wm-accent-hover: #4338ca;
+	--wm-accent-fg: #ffffff;
+	--wm-accent-text: #3730a3;
+	--wm-search-bg: #eef2f6;
+	--wm-ring: rgba(79, 70, 229, 0.22);
+	--wm-radius: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+	html:root {
+		--color: #eceef4;
+		--colorMild: #a1a7b8;
+		--colorMilder: #747b8f;
+		--backgroundColor: #14161d;
+		--backgroundColorMild: #1a1d26;
+		--backgroundColorMilder: #252936;
+		--borderColor: #262a36;
+		--mailboxesTopBackgroundColor: #181a23;
+		--msglistBackgroundColor: #14161d;
+		--boxShadow: 0 18px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+		--buttonBackground: #1f222d;
+		--buttonBorderColor: #303443;
+		--buttonHoverBackground: #292d3b;
+
+		--overlayOpaqueBackgroundColor: #11131a;
+		--overlayBackgroundColor: rgba(0, 0, 0, 0.65);
+		--popupColor: #eceef4;
+		--popupBackgroundColor: #1c1f29;
+		--popupBorderColor: #2e3242;
+
+		--highlightBackground: rgba(99, 102, 241, 0.28);
+		--highlightBorderColor: #818cf8;
+		--highlightBackgroundHover: rgba(99, 102, 241, 0.38);
+
+		--mailboxActiveBackground: rgba(99, 102, 241, 0.24);
+		--mailboxHoverBackgroundColor: rgba(255, 255, 255, 0.06);
+		--msgItemActiveBackground: rgba(99, 102, 241, 0.2);
+		--msgItemHoverBackgroundColor: rgba(255, 255, 255, 0.04);
+		--msgItemFocusBorderColor: #818cf8;
+
+		--buttonTristateOnBackground: rgba(34, 197, 94, 0.22);
+		--buttonTristateOffBackground: rgba(239, 68, 68, 0.22);
+		--warningBackgroundColor: rgba(245, 158, 11, 0.18);
+		--successBackground: rgba(34, 197, 94, 0.18);
+		--emphasisBackground: #6b7280;
+
+		--underlineGreen: #4ade80;
+		--underlineRed: #f87171;
+		--underlineBlue: #818cf8;
+		--underlineGrey: #6b7280;
+
+		--quoted1Color: #818cf8;
+		--quoted2Color: #2dd4bf;
+		--quoted3Color: #c084fc;
+		--scriptSwitchUnderlineColor: #f59e0b;
+		--linkColor: #818cf8;
+		--linkVisitedColor: #c084fc;
+
+		--wm-accent: #6366f1;
+		--wm-accent-hover: #4f46e5;
+		--wm-accent-fg: #ffffff;
+		--wm-accent-text: #c7d2fe;
+		--wm-search-bg: #222530;
+		--wm-ring: rgba(129, 140, 248, 0.32);
+	}
+}
+
+/* Base typography */
+html, body {
+	font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+	font-size: 14px;
+	line-height: 1.45;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	text-rendering: optimizeLegibility;
+}
+
+.mono {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+/* Top header bar */
+[aria-label="Top bar"] {
+	align-items: center;
+	border-bottom: 1px solid var(--borderColor);
+	padding: 4px 6px;
+}
+
+/* Prominent Compose button */
+[aria-label="Top bar"] > div:first-child {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 6px 10px !important;
+	box-sizing: border-box;
+}
+[aria-label="Top bar"] > div:first-child button {
+	width: 100%;
+	background-color: var(--wm-accent) !important;
+	border-color: transparent !important;
+	color: var(--wm-accent-fg) !important;
+	border-radius: 10px !important;
+	padding: 0.52em 1.1em !important;
+	font-weight: 600 !important;
+	font-size: 0.95em !important;
+	letter-spacing: 0.01em;
+	box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+	transition: background-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+[aria-label="Top bar"] > div:first-child button:hover {
+	background-color: var(--wm-accent-hover) !important;
+	box-shadow: 0 4px 14px rgba(79, 70, 229, 0.36);
+	transform: translateY(-0.5px);
+}
+[aria-label="Top bar"] > div:first-child button:active {
+	transform: translateY(0);
+}
+
+/* Pill-shaped global search bar */
+.searchbarBox {
+	align-items: center;
+	gap: 6px;
+}
+.searchbarBox input[placeholder="Search..."] {
+	background-color: var(--wm-search-bg) !important;
+	border: 1px solid transparent !important;
+	border-radius: 999px !important;
+	padding: 0.48em 1em !important;
+	font-size: 0.94em;
+	transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.searchbarBox input[placeholder="Search..."]:focus {
+	background-color: var(--backgroundColor) !important;
+	border-color: var(--wm-accent) !important;
+	box-shadow: 0 0 0 3px var(--wm-ring);
+	outline: none;
+}
+
+/* Toolbar & general buttons */
+html button,
+html .button,
+html select {
+	border-radius: 7px !important;
+	padding: 0.3em 0.65em !important;
+	font-size: 0.9em;
+	font-weight: 500;
+	line-height: 1.3;
+	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+	cursor: pointer;
+}
+html button.active,
+html .button.active {
+	color: var(--wm-accent-text) !important;
+	border-color: var(--highlightBorderColor) !important;
+}
+
+html .btngroup button,
+html .btngroup .button {
+	border-radius: 0 !important;
+}
+html .btngroup button:first-child,
+html .btngroup .button:first-child {
+	border-radius: 7px 0 0 7px !important;
+}
+html .btngroup button:last-child,
+html .btngroup .button:last-child {
+	border-radius: 0 7px 7px 0 !important;
+}
+
+/* Inputs & textareas */
+html input:not([type="checkbox"]):not([type="radio"]),
+html textarea {
+	border-color: var(--buttonBorderColor) !important;
+	border-radius: 7px !important;
+	padding: 0.36em 0.65em !important;
+	line-height: 1.4;
+	transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+html input[type="checkbox"],
+html input[type="radio"] {
+	accent-color: var(--wm-accent);
+}
+html button:focus-visible,
+html .button:focus-visible,
+html select:focus-visible,
+html input:focus-visible,
+html textarea:focus-visible {
+	outline: none;
+	border-color: var(--wm-accent) !important;
+	box-shadow: 0 0 0 3px var(--wm-ring);
+}
+
+/* Subtle pane divider lines */
+.mailboxesListLine {
+	background-color: var(--borderColor) !important;
+}
+
+/* Sidebar mailboxes */
+.mailboxesTitle {
+	text-transform: uppercase;
+	font-size: 0.72em !important;
+	font-weight: 700 !important;
+	letter-spacing: 0.06em;
+	color: var(--colorMilder);
+}
+.mailboxItem {
+	border-radius: 8px !important;
+	padding: 5px 8px !important;
+	margin: 1px 0;
+	font-size: 0.94em;
+	transition: background-color 0.12s ease, color 0.12s ease;
+}
+.mailboxItem.active {
+	color: var(--wm-accent-text) !important;
+	font-weight: 600;
+}
+
+/* Message list filter/sort header */
+.msgListFilterSorting {
+	background-color: var(--backgroundColor) !important;
+	border-bottom: 1px solid var(--borderColor) !important;
+	padding: 0.5rem 0.75rem !important;
+	align-items: center;
+}
+.refineTitle {
+	color: var(--colorMilder);
+	font-size: 0.85em !important;
+	font-weight: 500 !important;
+}
+
+/* Airy message rows */
+.msgItem {
+	border: 0 !important;
+	border-bottom: 1px solid var(--borderColor) !important;
+	border-radius: 0 !important;
+	padding: 4px 4px !important;
+	transition: background-color 0.1s ease, box-shadow 0.1s ease;
+}
+.msgItemCell {
+	padding: 4px 6px !important;
+}
+.msgItem.active {
+	box-shadow: inset 3px 0 0 var(--wm-accent);
+}
+.msgItem.focus {
+	box-shadow: inset 0 0 0 1.5px var(--msgItemFocusBorderColor);
+}
+.msgItemUnread .msgItemFromText,
+.msgItemUnread .msgItemSubjectText {
+	color: var(--color);
+	font-weight: 650;
+}
+.msgItemSubjectSnippet {
+	color: var(--colorMilder) !important;
+	font-weight: 400 !important;
+}
+
+/* Clean soft label / identity chips */
+.msgItemIdentity,
+.msgItemMailbox {
+	background-color: var(--backgroundColorMilder) !important;
+	color: var(--colorMild) !important;
+	border: 1px solid var(--borderColor) !important;
+	border-radius: 999px !important;
+	padding: 0.05em 0.5em !important;
+	font-size: 0.76em !important;
+	font-weight: 500 !important;
+}
+.msgItemMailboxCollapsed {
+	background-color: var(--backgroundColorMilder) !important;
+	color: var(--colorMild) !important;
+}
+
+/* Email reader pane */
+.msgmeta {
+	background-color: var(--backgroundColor) !important;
+	border-bottom: 1px solid var(--borderColor) !important;
+	padding: 0.9rem 1.4rem !important;
+}
+.headerBodySeparator {
+	height: 0 !important;
+	background-color: transparent !important;
+}
+.msgHeaders td {
+	padding: 0.15em 0.35em;
+}
+.msgHeaderField {
+	color: var(--colorMilder) !important;
+	font-size: 0.88em;
+}
+.msgscroll {
+	background-color: var(--backgroundColor) !important;
+	padding: 1.4rem 1.75rem !important;
+	line-height: 1.65;
+	font-size: 14.5px;
+}
+
+/* Links */
+a {
+	color: var(--linkColor);
+	text-decoration: none;
+}
+a:hover {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+/* Modern floating Login screen */
+.loginOverlay {
+	background:
+		radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.16), transparent 45%),
+		radial-gradient(circle at 80% 80%, rgba(56, 189, 248, 0.12), transparent 45%),
+		var(--overlayOpaqueBackgroundColor) !important;
+}
+.loginPopup {
+	min-width: 340px;
+	max-width: 400px;
+	padding: 2rem 2.25rem !important;
+	border-radius: 16px !important;
+	border: 1px solid var(--popupBorderColor) !important;
+	box-shadow: var(--boxShadow) !important;
+	margin-bottom: 8vh !important;
+}
+.loginPopup h1 {
+	font-size: 1.45rem !important;
+	font-weight: 700 !important;
+	letter-spacing: -0.025em;
+	margin-bottom: 1.15rem !important;
+}
+.loginPopup input:not([type="checkbox"]):not([type="radio"]) {
+	padding: 0.55em 0.8em !important;
+	font-size: 0.96em;
+	width: 100%;
+	box-sizing: border-box;
+}
+.loginPopup button[type="submit"] {
+	width: 100%;
+	background-color: var(--wm-accent) !important;
+	border-color: transparent !important;
+	color: var(--wm-accent-fg) !important;
+	border-radius: 9px !important;
+	padding: 0.6em 1em !important;
+	font-size: 0.96em;
+	font-weight: 600;
+	margin-top: 0.5rem;
+	box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+.loginPopup button[type="submit"]:hover {
+	background-color: var(--wm-accent-hover) !important;
+}
+
+/* Elevated floating Compose & Search dialogs */
+.composePopup {
+	border-radius: 14px !important;
+	border: 1px solid var(--popupBorderColor) !important;
+	box-shadow: var(--boxShadow) !important;
+}
+.searchContent {
+	border-radius: 12px !important;
+	border: 1px solid var(--popupBorderColor) !important;
+	box-shadow: var(--boxShadow) !important;
+	padding: 0.75rem !important;
+}
+
+/* Clean scrollbars */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--buttonBorderColor) transparent;
+}
+::-webkit-scrollbar {
+	width: 7px;
+	height: 7px;
+}
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+::-webkit-scrollbar-thumb {
+	background-color: var(--buttonBorderColor);
+	border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+	background-color: var(--colorMilder);
+}
+
+/* Dark-mode legibility for warning & security badges */
+@media (prefers-color-scheme: dark) {
+	.composeNoAttachmentsWarning,
+	.msgModeWarning {
+		color: #fde68a !important;
+		border: 1px solid rgba(245, 158, 11, 0.4);
+		border-radius: 7px;
+	}
+	.msgAttrRequireTLS {
+		color: #86efac !important;
+	}
+}

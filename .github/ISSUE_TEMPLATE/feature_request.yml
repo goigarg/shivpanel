@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement while keeping ShivPanel lightweight
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the use case on small / low-RAM servers.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Keep in mind ShivPanel's zero-dependency Python stdlib & low idle RAM goals.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

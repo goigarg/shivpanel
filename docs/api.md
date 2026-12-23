@@ -1,0 +1,138 @@
+# REST API Reference
+
+When running behind Mox, the base URL is:
+
+```text
+https://<panel_domain>/panel/api
+```
+
+Locally on the server (loopback only), `/panel` is optional:
+
+```text
+http://127.0.0.1:8090/api
+```
+
+## Authentication
+
+Two authentication modes are supported:
+
+1. **Bearer API key** (recommended for scripts/automation):
+   ```text
+   Authorization: Bearer sp_<your_key>
+   ```
+   Retrieve the current key prefix or rotate it in the **API & Settings** tab or via `/api/settings/api-key/rotate`.
+2. **Session cookie** (used by the web UI):
+   - Obtained via `POST /api/login`.
+   - Cookie name: `shivpanel_sess` (`HttpOnly; Secure; SameSite=Strict; Path=/panel`, 7-day TTL).
+   - **CSRF protection**: All cookie-authenticated write requests (`POST`, `PUT`, `DELETE`) must include:
+     ```text
+     X-Panel-CSRF: 1
+     ```
+
+Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, `401`, `403`, `404`, `429`, `500`).
+
+---
+
+## Public & Session Endpoints
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/config` | None | Public display config (`panel_name`, `panel_domain`, `mail_host`, `server_ip`, `php_version`, `db_dir`, `nginx_port`) |
+| `POST` | `/api/login` | None | Authenticate with `{"password": "..."}`. Rate-limited to 10 failures / 5 min per IP |
+| `POST` | `/api/logout` | None | Clear the session cookie |
+| `GET` | `/api/me` | None | Returns `{"authenticated": bool, "mode": "api"\|"cookie"\|""}` |
+| `GET` | `/api/status` | Required | System memory, swap, disk, load averages, uptime, systemd services, and resource counts |
+
+---
+
+## Mail (Mox)
+
+| Method | Path | Body / Query | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/mail` | — | List mail domains, accounts, addresses/catch-alls, and primary domain |
+| `POST` | `/api/mail/domains` | `{"domain": "example.com", "account": "admin"}` | Add a mail domain and return generated DNS records |
+| `POST` | `/api/mail/domains/{domain}/toggle` | `{"enabled": true}` | Enable or disable a mail domain |
+| `GET` | `/api/mail/domains/{domain}/dns` | — | Return required DNS records and live `mox config dnscheck` output |
+| `DELETE` | `/api/mail/domains/{domain}` | — | Remove a non-primary mail domain |
+| `POST` | `/api/mail/accounts` | `{"account": "info", "email": "info@example.com", "password": "..."}` | Create account (min 8-char password) |
+| `POST` | `/api/mail/accounts/{account}/password` | `{"password": "..."}` | Update account password (min 8 chars) |
+| `DELETE` | `/api/mail/accounts/{account}` | — | Delete account (`admin` is protected) |
+| `POST` | `/api/mail/addresses` | `{"address": "alias@example.com"\|"@example.com", "account": "info"}` | Add an address alias or domain catch-all |
+| `DELETE` | `/api/mail/addresses` | `{"address": "alias@example.com"}` | Remove an address alias or catch-all |
+
+---
+
+## Websites & File Manager
+
+Reserved domains (`panel_domain`, `mail_host`, `localhost`) cannot be registered as websites.
+
+| Method | Path | Body / Query | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/sites` | — | List configured websites |
+| `POST` | `/api/sites` | `{"domain": "app.example.com", "type": "php"\|"static"\|"proxy", "proxy_url": "..."}` | Create or update a website and sync Nginx + Mox |
+| `POST` | `/api/sites/{domain}/toggle` | `{"enabled": false}` | Enable or disable a website |
+| `DELETE` | `/api/sites/{domain}` | `?delete_files=0\|1` | Remove website (optionally deleting `/var/www/<domain>`) |
+| `GET` | `/api/sites/{domain}/files` | `?path=public` | List directory entries inside `/var/www/<domain>` |
+| `GET` | `/api/sites/{domain}/file` | `?path=public/index.php` | Read a text file (max 2 MB) |
+| `PUT` | `/api/sites/{domain}/file` | `{"path": "public/index.php", "content": "..."}` | Write or overwrite a text file |
+| `DELETE` | `/api/sites/{domain}/file` | `?path=public/old.php` | Delete a file or subdirectory (root and `public/` protected) |
+| `POST` | `/api/sites/{domain}/mkdir` | `{"path": "public/assets"}` | Create a directory |
+| `POST` | `/api/sites/{domain}/upload` | `{"path": "public/logo.png", "data_b64": "..."}` | Upload a base64-encoded file (max 10 MB) |
+
+---
+
+## SQLite Databases
+
+Database names must match `^[a-z0-9][a-z0-9_-]{0,48}$` and are stored at `<db_dir>/<name>.db` in WAL mode.
+
+| Method | Path | Body / Query | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/dbs` | — | List databases with table count, size, and modified time |
+| `POST` | `/api/dbs` | `{"name": "myapp"}` | Create a new WAL-mode SQLite database |
+| `GET` | `/api/dbs/{name}/tables` | — | List tables, `CREATE TABLE` SQL, and row counts |
+| `POST` | `/api/dbs/{name}/query` | `{"sql": "SELECT ..."}` | Execute SQL (returns up to 500 rows; BLOBs shown as `<BLOB NB>`) |
+| `GET` | `/api/dbs/{name}/download` | — | Download the `.db` file as an attachment |
+| `DELETE` | `/api/dbs/{name}` | — | Delete `.db`, `-wal`, and `-shm` files |
+
+---
+
+## Settings
+
+| Method | Path | Body | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/settings/api-key` | — | Get current API key prefix |
+| `POST` | `/api/settings/api-key/rotate` | — | Generate and reveal a new `sp_...` API key (invalidates the old key immediately) |
+| `POST` | `/api/settings/password` | `{"current": "...", "new_password": "..."}` | Change panel password (min 8 chars) and rotate session secret |
+
+---
+
+## Example `curl` Calls
+
+```bash
+export PANEL_URL="https://srv1.example.com/panel/api"
+export API_KEY="sp_your_api_key_here"
+
+# Check status
+curl -H "Authorization: Bearer $API_KEY" "$PANEL_URL/status"
+
+# Create a PHP website
+curl -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"domain":"site.example.com","type":"php"}' \
+  "$PANEL_URL/sites"
+
+# Add a catch-all email address
+curl -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"address":"@example.com","account":"admin"}' \
+  "$PANEL_URL/mail/addresses"
+
+# Create a SQLite database
+curl -X POST \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"myapp"}' \
+  "$PANEL_URL/dbs"
+```

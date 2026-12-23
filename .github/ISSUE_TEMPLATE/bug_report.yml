@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a problem with ShivPanel or the installer
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting an issue! Please strip any passwords, API keys, or private IPs before submitting.
+  - type: input
+    id: os
+    attributes:
+      label: OS & architecture
+      placeholder: e.g. Ubuntu 24.04 amd64, Debian 12 arm64
+    validations:
+      required: true
+  - type: input
+    id: specs
+    attributes:
+      label: Server specs (RAM / CPU)
+      placeholder: e.g. 512 MB RAM, 1 vCPU
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands run or actions taken in the panel
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Output from `journalctl -u shivpanel`, `journalctl -u mox`, or `install.sh` (redact secrets)
+      render: shell

@@ -1,0 +1,190 @@
+# ShivPanel
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![OS](https://img.shields.io/badge/OS-Ubuntu%2022.04%2B%20%7C%20Debian%2012%2B-informational.svg)](#requirements)
+[![Python](https://img.shields.io/badge/Python-3%20stdlib%20only-3776AB.svg)](#what-it-installs)
+[![Web%20Server](https://img.shields.io/badge/Apache-none%20%2F%20Nginx%20light-22c55e.svg)](#why-low-ram)
+
+A lightweight, **zero-Apache** hosting, mail, and SQLite control panel built for **very small, low-RAM VPS servers** (such as 512 MB–1 GB instances).
+
+ShivPanel pairs a single-file Python 3 stdlib backend/UI (`~25 MB RAM`) with **Mox** (all-in-one mail + automatic Let's Encrypt HTTPS), **Nginx (`nginx-light`)**, **PHP-FPM (`ondemand`)**, and **SQLite 3** (`~0 MB idle RAM`).
+
+---
+
+## Why Low RAM?
+
+Traditional hosting panels bundle Apache, MariaDB/MySQL, Postfix, Dovecot, SpamAssassin, ClamAV, and heavy web runtimes that sit at 1–2 GB+ idle RAM. ShivPanel keeps the footprint tiny:
+
+- **Zero external Python dependencies** — runs directly on `/usr/bin/python3` stdlib (`ThreadingHTTPServer` + `sqlite3`).
+- **Single-process mail + TLS termination** — Mox handles SMTP, IMAP, submission, webmail, admin UI, and automatic ACME/Let's Encrypt certificates on public ports `25/80/443/465/993`.
+- **Internal `nginx-light`** — listens only on `127.0.0.1:8088` behind Mox, with zero port conflicts.
+- **PHP-FPM `pm = ondemand`** — workers spawn only when hit and exit after `10s` idle (`pm.max_children = 10`).
+- **SQLite 3 in WAL mode** — no database daemon running at idle.
+
+## What It Installs
+
+| Component | Role | Default Binding / Location |
+| --- | --- | --- |
+| **Mox Mail Server** | SMTP (`25`), SMTPS (`465`), IMAPS (`993`), HTTP/HTTPS (`80`/`443`), auto Let's Encrypt, DKIM/DMARC/MTA-STS/TLSRPT | `/home/mox` |
+| **Custom Mox Themes** | Light/dark `webadmin.css` and modern Gmail/Proton-inspired `webmail.css` | `/home/mox/config/` |
+| **Nginx (`nginx-light`)** | Internal static, PHP, and reverse-proxy web server | `127.0.0.1:8088` |
+| **PHP-FPM** | Auto-detected OS PHP version, `pm = ondemand`, with `sqlite3`, `curl`, `mbstring`, `xml`, `zip`, `gd`, `intl` | `/run/php/php<ver>-fpm.sock` |
+| **SQLite 3** | WAL-mode databases (`www-data` writable) | `/srv/databases/` |
+| **ShivPanel** | Web UI + REST API for mail, websites, file editor/uploads, and SQLite | `127.0.0.1:8090` (via `https://<panel_domain>/panel/`) |
+| **Unbound** *(optional, on by default)* | Local DNSSEC-verifying resolver recommended by Mox | `127.0.0.1:53` |
+
+## Requirements
+
+- Fresh **Ubuntu 22.04 / 24.04+** or **Debian 12+** VPS (`amd64` / `arm64`)
+- Root access (`sudo`)
+- A domain you control for mail and panel DNS records
+- No conflicting service (such as `apache2`) bound to ports `80`/`443`
+
+## Quick Start
+
+### 1. Clone on your server
+
+```bash
+git clone https://github.com/goigarg/shivpanel.git
+cd shivpanel
+```
+
+### 2. Run the installer
+
+**Interactive:**
+
+```bash
+sudo bash install.sh
+```
+
+**Unattended with flags:**
+
+```bash
+sudo bash install.sh \
+  --mail-domain example.com \
+  --mail-host mail.example.com \
+  --panel-domain srv1.example.com \
+  --admin-email admin@example.com \
+  --non-interactive
+```
+
+**Or via config file:**
+
+```bash
+cp config.example.env config.env
+# Edit config.env with your domains and options
+sudo bash install.sh
+```
+
+### 3. Configure DNS
+
+Point your DNS records to the server IP and verify them using the guide in [docs/dns-setup.md](docs/dns-setup.md):
+
+- `A mail.example.com` → server IP (**DNS-only**, not proxied in Cloudflare)
+- `A srv1.example.com` → server IP
+- Reverse DNS (PTR) in your VPS provider panel → `mail.example.com`
+- `MX`, `SPF`, `DKIM`, `DMARC`, `MTA-STS`, `TLSRPT` from:
+
+```bash
+/home/mox/mox config dnsrecords example.com
+```
+
+### 4. Save your credentials
+
+First-run credentials (panel password, API key, and Mox quickstart log path) are written with `chmod 600` to:
+
+```text
+/opt/shivpanel/install-summary.txt
+```
+
+## Installer Options
+
+All flags can also be set via `config.env` (see [config.example.env](config.example.env)):
+
+| Flag | `config.env` Variable | Default | Description |
+| --- | --- | --- | --- |
+| `--mail-domain DOMAIN` | `MAIL_DOMAIN` | *(prompt)* | Primary mail domain (e.g. `example.com`) |
+| `--mail-host HOST` | `MAIL_HOST` | `mail.<domain>` | Mail server hostname |
+| `--panel-domain HOST` | `PANEL_DOMAIN` | `srv1.<domain>` | Hostname serving ShivPanel |
+| `--admin-email EMAIL` | `ADMIN_EMAIL` | `admin@<domain>` | Initial Mox email account |
+| `--panel-password PASS` | `PANEL_PASSWORD` | *(generated)* | Initial panel admin password |
+| `--server-ip IP` | `SERVER_IP` | *(auto-detect)* | Public IPv4 address |
+| `--no-unbound` | `INSTALL_UNBOUND` | `yes` | Skip installing Unbound DNSSEC resolver |
+| `--skip-dial` | `SKIP_MOX_DIAL` | `no` | Pass `-skipdial` to `mox quickstart` (if outbound port 25 is blocked during setup) |
+| `--non-interactive` | — | off | Fail instead of prompting if required values are missing |
+| `-h`, `--help` | — | — | Show CLI help |
+
+Additional path and port overrides in `config.env`: `PANEL_NAME`, `NGINX_PORT` (`8088`), `PANEL_PORT` (`8090`), `MOX_DIR` (`/home/mox`), `DB_DIR` (`/srv/databases`), `WEB_ROOT` (`/var/www`), and `PANEL_DIR` (`/opt/shivpanel`).
+
+> Re-running `install.sh` is idempotent: it preserves existing Mox configs, custom themes, panel password/API key, websites, and SQLite databases.
+
+## Repository Structure
+
+```text
+ShivPanel/
+├── install.sh                 # Main idempotent Ubuntu/Debian installer
+├── config.example.env         # Template for unattended installs (copy to config.env)
+├── panel/
+│   ├── app.py                 # Zero-dependency Python 3 backend + REST API
+│   └── index.html             # Single-file responsive web UI (dark/light mode)
+├── themes/
+│   ├── webadmin.css           # Custom Mox Admin stylesheet
+│   └── webmail.css            # Custom Mox Webmail stylesheet
+├── docs/
+│   ├── architecture.md        # Request flow, port map, and low-RAM layout
+│   ├── api.md                 # Complete REST API reference
+│   └── dns-setup.md           # DNS, Cloudflare, PTR, and verification guide
+├── tests/
+│   └── test_panel.py          # Zero-dependency unittest suite
+├── .github/
+│   ├── workflows/ci.yml       # Bash syntax, ShellCheck, py_compile, and unit tests
+│   ├── ISSUE_TEMPLATE/        # Bug report & feature request forms
+│   └── PULL_REQUEST_TEMPLATE.md
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── SECURITY.md
+└── LICENSE                    # GNU GPLv3
+```
+
+## Features
+
+- **Overview** — live RAM, swap, disk, load average, uptime, and systemd service health (`mox`, `nginx`, `php<ver>-fpm`, `unbound`).
+- **Mail (Mox)** — add/toggle/remove domains, inspect DNS records & run `dnscheck`, manage accounts, rotate passwords, and configure aliases or catch-alls (`@domain`).
+- **Websites** — create **PHP**, **static HTML**, or **reverse-proxy** sites with automatic Mox TLS + Nginx vhost syncing, plus a built-in browser file manager/editor, folder creation, and uploads (up to 10 MB).
+- **SQLite DBs** — create/delete WAL-mode databases, browse tables and row counts, run SQL queries (up to 500 rows returned), and download `.db` backups.
+- **API & Settings** — bearer-token REST API (`sp_...` key rotation) and panel password management.
+
+See [docs/api.md](docs/api.md) for endpoint details and `curl` examples, and [docs/architecture.md](docs/architecture.md) for how requests flow through Mox, Nginx, and ShivPanel.
+
+## Quick Verification & Troubleshooting
+
+```bash
+# Service status
+systemctl status mox nginx shivpanel php*-fpm
+
+# Logs
+journalctl -u shivpanel -n 50 --no-pager
+journalctl -u mox -n 50 --no-pager
+
+# Validate configs
+sudo nginx -t
+cd /home/mox && ./mox config test
+```
+
+## Local Checks (Development)
+
+```bash
+bash -n install.sh
+python3 -m py_compile panel/app.py tests/test_panel.py
+python3 -m unittest discover -s tests -v
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## Security
+
+Please review [SECURITY.md](SECURITY.md) for hardening notes, how to report vulnerabilities privately, and a note about the Mox binary download source.
+
+## License
+
+Released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-or-later`).

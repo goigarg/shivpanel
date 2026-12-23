@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax check installer script
+        run: bash -n install.sh
+
+      - name: Run ShellCheck on installer script
+        run: shellcheck -S warning install.sh
+
+      - name: Compile Python files
+        run: python3 -m py_compile panel/app.py tests/test_panel.py
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v

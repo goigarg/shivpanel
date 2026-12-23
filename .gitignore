@@ -1,0 +1,35 @@
+# macOS / OS metadata
+.DS_Store
+._*
+Thumbs.db
+
+# Local installer config (may contain passwords)
+config.env
+*.local.env
+
+# Runtime data, secrets, and databases
+data/
+*.db
+*.db-wal
+*.db-shm
+install-summary.txt
+quickstart.log
+*.spbak
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log

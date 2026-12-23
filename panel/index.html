@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ShivPanel</title>
+<style>
+:root {
+  color-scheme: dark light;
+  --bg: #0b0e14; --surface: #121722; --surface-2: #181f2e; --border: #252f42;
+  --text: #e6ebf5; --muted: #8b98b2; --accent: #6366f1; --accent-h: #4f46e5;
+  --ok: #22c55e; --err: #ef4444; --radius: 10px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6fb; --surface: #ffffff; --surface-2: #f1f5f9; --border: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --accent: #4f46e5; --accent-h: #4338ca;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 14px; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+button, input, select, textarea { font: inherit; color: var(--text); }
+#loginView { display: none; min-height: 100vh; place-items: center; background: radial-gradient(circle at 20% 20%, rgba(99,102,241,.18), transparent 45%), var(--bg); padding: 1rem; }
+.login-card { width: 100%; max-width: 370px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 2rem; box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+.login-card h1 { margin: 0 0 .35rem; font-size: 1.45rem; letter-spacing: -.02em; }
+.login-card p { margin: 0 0 1.4rem; color: var(--muted); }
+#appView { display: none; min-height: 100vh; grid-template-columns: 225px 1fr; }
+aside { background: var(--surface); border-right: 1px solid var(--border); padding: 1.15rem .85rem; display: flex; flex-direction: column; gap: .25rem; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.08rem; padding: .35rem .65rem 1rem; letter-spacing: -.02em; }
+.brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(99,102,241,.22); }
+.nav-btn { display: flex; align-items: center; gap: .6rem; width: 100%; background: transparent; border: 0; padding: .6rem .75rem; border-radius: 8px; cursor: pointer; text-align: left; color: var(--muted); font-weight: 500; transition: .12s; }
+.nav-btn:hover { background: var(--surface-2); color: var(--text); }
+.nav-btn.active { background: rgba(99,102,241,.16); color: var(--accent); font-weight: 600; }
+.aside-footer { margin-top: auto; padding-top: .75rem; border-top: 1px solid var(--border); display: grid; gap: .35rem; }
+.ext-link { display: block; font-size: 12.5px; padding: .42rem .75rem; border-radius: 8px; color: var(--muted); }
+.ext-link:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+main { padding: 1.5rem 2rem; max-width: 1180px; width: 100%; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap; }
+.page-head h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.02em; }
+.muted { color: var(--muted); }
+.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 1.25rem; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.1rem 1.25rem; margin-bottom: 1rem; }
+.stat-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+.stat-val { font-size: 1.55rem; font-weight: 700; margin-top: .25rem; letter-spacing: -.02em; }
+.stat-sub { color: var(--muted); font-size: 12px; margin-top: .2rem; }
+.bar { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: .5rem; }
+.bar > div { height: 100%; background: var(--accent); border-radius: 99px; }
+.pill { display: inline-flex; align-items: center; gap: .35rem; padding: .18rem .6rem; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--surface-2); border: 1px solid var(--border); }
+.pill.ok { color: var(--ok); border-color: rgba(34,197,94,.35); background: rgba(34,197,94,.1); }
+.pill.bad { color: var(--err); border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.1); }
+.pill.accent { color: var(--accent); border-color: rgba(99,102,241,.35); background: rgba(99,102,241,.1); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; padding: .48rem .9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; font-weight: 550; font-size: 13px; transition: .12s; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+.btn.primary:hover { background: var(--accent-h); }
+.btn.danger { color: var(--err); border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.08); }
+.btn.danger:hover { background: rgba(239,68,68,.16); }
+.btn.sm { padding: .28rem .6rem; font-size: 12px; border-radius: 6px; }
+.btn-row { display: flex; gap: .45rem; flex-wrap: wrap; align-items: center; }
+input, select, textarea { width: 100%; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: .5rem .72rem; outline: none; transition: .12s; }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(99,102,241,.22); }
+label { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: .3rem; }
+.form-grid { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-items: end; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .6rem .7rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+pre.box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: .8rem 1rem; overflow: auto; max-height: 360px; white-space: pre-wrap; margin: .5rem 0 0; }
+#modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); place-items: center; padding: 1rem; z-index: 50; }
+.modal-card { width: 100%; max-width: 780px; max-height: 90vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.35rem 1.5rem; box-shadow: 0 24px 64px rgba(0,0,0,.45); }
+.modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .85rem; }
+.modal-head h3 { margin: 0; font-size: 1.1rem; }
+#toast { position: fixed; bottom: 1.25rem; right: 1.25rem; background: var(--surface); border: 1px solid var(--border); padding: .7rem 1rem; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.35); display: none; z-index: 80; max-width: 380px; font-weight: 500; }
+#toast.ok { border-color: rgba(34,197,94,.5); color: var(--ok); }
+#toast.err { border-color: rgba(239,68,68,.5); color: var(--err); }
+@media (max-width: 760px) {
+  #appView { grid-template-columns: 1fr; }
+  aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+  .aside-footer { display: none; }
+  main { padding: 1rem; }
+}
+</style>
+</head>
+<body>
+
+<div id="loginView">
+  <form class="login-card" onsubmit="doLogin(event)">
+    <div style="display:flex;align-items:center;gap:.55rem;margin-bottom:.35rem">
+      <span class="brand-dot"></span>
+      <h1 id="loginBrand">ShivPanel</h1>
+    </div>
+    <p>Mox Mail · Nginx + PHP-FPM · SQLite</p>
+    <label for="loginPw">Panel Password</label>
+    <input id="loginPw" type="password" autocomplete="current-password" required autofocus placeholder="Enter password" />
+    <div id="loginErr" style="color:var(--err);font-size:12.5px;margin-top:.55rem;min-height:1.1em"></div>
+    <button class="btn primary" style="width:100%;margin-top:.65rem;padding:.65rem" type="submit">Sign In</button>
+  </form>
+</div>
+
+<div id="appView">
+  <aside>
+    <div class="brand"><span class="brand-dot"></span><span id="sideBrand">ShivPanel</span></div>
+    <button class="nav-btn active" data-tab="overview" onclick="switchTab('overview')">Overview</button>
+    <button class="nav-btn" data-tab="mail" onclick="switchTab('mail')">Mail (Mox)</button>
+    <button class="nav-btn" data-tab="sites" onclick="switchTab('sites')">Websites</button>
+    <button class="nav-btn" data-tab="dbs" onclick="switchTab('dbs')">SQLite DBs</button>
+    <button class="nav-btn" data-tab="api" onclick="switchTab('api')">API & Settings</button>
+    <div class="aside-footer">
+      <a class="ext-link" id="linkAdmin" href="#" target="_blank">↗ Mox Admin</a>
+      <a class="ext-link" id="linkWebmail" href="#" target="_blank">↗ Webmail</a>
+      <button class="nav-btn" onclick="doLogout()" style="color:var(--err)">Sign Out</button>
+    </div>
+  </aside>
+  <main id="content"></main>
+</div>
+
+<div id="modal" onclick="if(event.target===this)closeModal()">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modalTitle"></h3>
+      <button class="btn sm" onclick="closeModal()">Close</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let CFG = { panel_name:'ShivPanel', panel_domain:location.hostname, mail_host:location.hostname, server_ip:'127.0.0.1', php_version:'8.3', db_dir:'/srv/databases', nginx_port:8088 };
+let currentTab = 'overview';
+
+const api = async (path, opts = {}) => {
+  const headers = { 'X-Panel-CSRF': '1', ...(opts.headers || {}) };
+  if (opts.body && typeof opts.body !== 'string') {
+    headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(opts.body);
+  }
+  const r = await fetch('/panel' + path, { ...opts, headers, credentials: 'same-origin' });
+  const text = await r.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = { error: text || r.statusText }; }
+  if (!r.ok) {
+    if (r.status === 401 && path !== '/api/login') showLogin();
+    throw new Error(data.error || ('HTTP ' + r.status));
+  }
+  return data;
+};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtBytes = b => {
+  if (!b) return '0 B';
+  const u = ['B','KB','MB','GB','TB'];
+  const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+  return (b / Math.pow(1024, i)).toFixed(i ? 1 : 0) + ' ' + u[i];
+};
+const randPw = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*-';
+  const arr = new Uint8Array(18);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, x => chars[x % chars.length]).join('');
+};
+
+let toastTimer;
+function toast(msg, kind = 'ok') {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.className = kind; el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.style.display = 'none', 3600);
+}
+function openModal(title, html) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modal').style.display = 'grid';
+}
+function closeModal() { document.getElementById('modal').style.display = 'none'; }
+
+function showLogin() {
+  document.getElementById('appView').style.display = 'none';
+  document.getElementById('loginView').style.display = 'grid';
+}
+function showApp() {
+  document.getElementById('loginView').style.display = 'none';
+  document.getElementById('appView').style.display = 'grid';
+  switchTab(currentTab);
+}
+
+async function doLogin(e) {
+  e.preventDefault();
+  document.getElementById('loginErr').textContent = '';
+  try {
+    await api('/api/login', { method: 'POST', body: { password: document.getElementById('loginPw').value } });
+    document.getElementById('loginPw').value = '';
+    showApp();
+  } catch (err) { document.getElementById('loginErr').textContent = err.message; }
+}
+async function doLogout() { await api('/api/logout', { method: 'POST' }); showLogin(); }
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.nav-btn[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  if (tab === 'overview') renderOverview();
+  if (tab === 'mail') renderMail();
+  if (tab === 'sites') renderSites();
+  if (tab === 'dbs') renderDbs();
+  if (tab === 'api') renderApi();
+}
+
+async function renderOverview() {
+  const c = document.getElementById('content');
+  c.innerHTML = '<div class="muted">Loading…</div>';
+  try {
+    const s = await api('/api/status');
+    const memPct = s.mem_total ? Math.round(s.mem_used / s.mem_total * 100) : 0;
+    const dskPct = s.disk_total ? Math.round(s.disk_used / s.disk_total * 100) : 0;
+    const hrs = Math.floor(s.uptime / 3600), days = Math.floor(hrs / 24);
+    c.innerHTML = `
+      <div class="page-head"><h2>Overview</h2><button class="btn sm" onclick="renderOverview()">Refresh</button></div>
+      <div class="grid">
+        <div class="card"><div class="stat-label">Memory</div><div class="stat-val">${memPct}%</div><div class="stat-sub">${fmtBytes(s.mem_used)} / ${fmtBytes(s.mem_total)}</div><div class="bar"><div style="width:${memPct}%"></div></div></div>
+        <div class="card"><div class="stat-label">Disk (/)</div><div class="stat-val">${dskPct}%</div><div class="stat-sub">${fmtBytes(s.disk_used)} / ${fmtBytes(s.disk_total)}</div><div class="bar"><div style="width:${dskPct}%"></div></div></div>
+        <div class="card"><div class="stat-label">Load Average</div><div class="stat-val">${s.load[0]}</div><div class="stat-sub">${s.load.join(' · ')} · up ${days}d ${hrs%24}h</div></div>
+        <div class="card"><div class="stat-label">Resources</div><div class="stat-val">${s.counts.sites} / ${s.counts.databases}</div><div class="stat-sub">${s.counts.sites} sites · ${s.counts.databases} SQLite · ${s.counts.mail_accounts} mail accounts</div></div>
+      </div>
+      <div class="card">
+        <div class="stat-label" style="margin-bottom:.65rem">Services</div>
+        <div class="btn-row">${Object.entries(s.services).map(([k, v]) => `<span class="pill ${v==='active'?'ok':'bad'}">● ${esc(k)}: ${esc(v)}</span>`).join('')}</div>
+        <p class="muted" style="margin:.85rem 0 0;font-size:12.5px">No Apache installed. Mox handles public <code>80/443/25/465/993</code> + automatic Let's Encrypt TLS, forwarding web sites to Nginx on <code>127.0.0.1:${esc(CFG.nginx_port)}</code> + PHP-FPM ${esc(CFG.php_version)} (ondemand). SQLite uses ~0 MB idle RAM.</p>
+      </div>`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function renderMail() {
+  const c = document.getElementById('content');
+  c.innerHTML = '<div class="muted">Loading…</div>';
+  try {
+    const d = await api('/api/mail');
+    const accOpts = d.accounts.map(a => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join('');
+    c.innerHTML = `
+      <div class="page-head">
+        <h2>Mail (Mox)</h2>
+        <div class="btn-row">
+          <a class="btn sm" href="https://${esc(CFG.mail_host)}/admin/" target="_blank">↗ Mox Admin</a>
+          <a class="btn sm" href="https://${esc(CFG.mail_host)}/webmail/" target="_blank">↗ Webmail</a>
+          <button class="btn sm" onclick="renderMail()">Refresh</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="stat-label" style="margin-bottom:.7rem">Mail Domains</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Domain</th><th>Client Settings</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${d.domains.map(dm => `<tr>
+              <td class="mono"><strong>${esc(dm.name)}</strong></td>
+              <td class="mono muted">${esc(dm.client_settings_domain || '-')}</td>
+              <td><span class="pill ${dm.disabled?'bad':'ok'}">${dm.disabled?'disabled':'active'}</span></td>
+              <td class="btn-row">
+                <button class="btn sm" onclick="showDns('${esc(dm.name)}')">DNS</button>
+                <button class="btn sm" onclick="toggleDomain('${esc(dm.name)}', ${dm.disabled})">${dm.disabled?'Enable':'Disable'}</button>
+                ${dm.name===d.primary_domain?'':`<button class="btn sm danger" onclick="rmDomain('${esc(dm.name)}')">Delete</button>`}
+              </td>
+            </tr>`).join('')}
+          </tbody>
+        </table></div>
+        <form class="form-grid" style="margin-top:1rem" onsubmit="addDomain(event)">
+          <div><label>Add Mail Domain</label><input id="newMailDomain" placeholder="example.com" required /></div>
+          <div><label>Postmaster Account</label><select id="newMailPm">${accOpts}</select></div>
+          <div><button class="btn primary" type="submit">Add Domain</button></div>
+        </form>
+      </div>
+      <div class="card">
+        <div class="stat-label" style="margin-bottom:.7rem">Mail Accounts & Catch-Alls</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Account</th><th>Addresses / Catch-Alls</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${d.accounts.map(a => `<tr>
+              <td class="mono"><strong>${esc(a.name)}</strong></td>
+              <td>${a.addresses.map(ad => `<span class="pill ${ad.startsWith('@')?'accent':''}" style="margin:2px">${esc(ad)} <button onclick="rmAddr('${esc(ad)}')" style="border:0;background:none;padding:0 0 0 4px;cursor:pointer;color:var(--muted)" title="Remove">×</button></span>`).join('') || '<span class="muted">none</span>'}</td>
+              <td class="btn-row">
+                <button class="btn sm" onclick="changeMailPw('${esc(a.name)}')">Password</button>
+                ${a.name==='admin'?'':`<button class="btn sm danger" onclick="rmAccount('${esc(a.name)}')">Delete</button>`}
+              </td>
+            </tr>`).join('')}
+          </tbody>
+        </table></div>
+        <form class="form-grid" style="margin-top:1.1rem" onsubmit="addAccount(event)">
+          <div><label>New Account Name</label><input id="newAccName" placeholder="info" required /></div>
+          <div><label>Primary Email</label><input id="newAccEmail" placeholder="info@example.com" required /></div>
+          <div><label>Password</label><div style="display:flex;gap:.35rem"><input id="newAccPw" placeholder="min 8 chars" required /><button type="button" class="btn sm" onclick="document.getElementById('newAccPw').value=randPw()">Gen</button></div></div>
+          <div><button class="btn primary" type="submit">Create Account</button></div>
+        </form>
+        <form class="form-grid" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)" onsubmit="addAddr(event)">
+          <div><label>Add Address or Catch-All (@domain)</label><input id="newAddr" placeholder="alias@example.com or @example.com" required /></div>
+          <div><label>Target Account</label><select id="newAddrAcc">${accOpts}</select></div>
+          <div><button class="btn" type="submit">Add Address</button></div>
+        </form>
+      </div>`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function addDomain(e) {
+  e.preventDefault();
+  try {
+    const res = await api('/api/mail/domains', { method:'POST', body:{ domain: newMailDomain.value, account: newMailPm.value } });
+    toast('Domain added: ' + res.domain);
+    openModal('DNS Records for ' + res.domain, `<pre class="box">${esc(res.dns_records)}</pre>`);
+    renderMail();
+  } catch (err) { toast(err.message, 'err'); }
+}
+async function toggleDomain(dom, enable) {
+  try { await api('/api/mail/domains/' + encodeURIComponent(dom) + '/toggle', { method:'POST', body:{ enabled: enable } }); toast(dom + (enable?' enabled':' disabled')); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmDomain(dom) {
+  if (!confirm('Remove mail domain ' + dom + ' from Mox?')) return;
+  try { await api('/api/mail/domains/' + encodeURIComponent(dom), { method:'DELETE' }); toast('Removed ' + dom); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function showDns(dom) {
+  openModal('DNS Records & Check — ' + dom, '<div class="muted">Checking DNS…</div>');
+  try {
+    const d = await api('/api/mail/domains/' + encodeURIComponent(dom) + '/dns');
+    document.getElementById('modalBody').innerHTML = `<div class="stat-label">DNS Check</div><pre class="box">${esc(d.check)}</pre><div class="stat-label" style="margin-top:1rem">Required DNS Records</div><pre class="box">${esc(d.records)}</pre>`;
+  } catch (err) { document.getElementById('modalBody').innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+async function addAccount(e) {
+  e.preventDefault();
+  const pw = newAccPw.value;
+  try {
+    const r = await api('/api/mail/accounts', { method:'POST', body:{ account: newAccName.value, email: newAccEmail.value, password: pw } });
+    toast('Created ' + r.email);
+    openModal('Account Created', `<p><strong>Email / Username:</strong> <span class="mono">${esc(r.email)}</span></p><p><strong>Password:</strong> <span class="mono">${esc(pw)}</span></p><p class="muted">IMAP: ${esc(CFG.mail_host)}:993 (SSL/TLS) · SMTP: ${esc(CFG.mail_host)}:465 (SSL/TLS)</p>`);
+    renderMail();
+  } catch (err) { toast(err.message, 'err'); }
+}
+async function changeMailPw(acc) {
+  const pw = prompt('New password for account "' + acc + '" (min 8 chars):', randPw());
+  if (!pw) return;
+  try { await api('/api/mail/accounts/' + encodeURIComponent(acc) + '/password', { method:'POST', body:{ password: pw } }); toast('Password updated for ' + acc); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmAccount(acc) {
+  if (!confirm('Delete mail account "' + acc + '"?')) return;
+  try { await api('/api/mail/accounts/' + encodeURIComponent(acc), { method:'DELETE' }); toast('Deleted ' + acc); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function addAddr(e) {
+  e.preventDefault();
+  try { await api('/api/mail/addresses', { method:'POST', body:{ address: newAddr.value, account: newAddrAcc.value } }); toast('Address added'); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmAddr(addr) {
+  if (!confirm('Remove address ' + addr + '?')) return;
+  try { await api('/api/mail/addresses', { method:'DELETE', body:{ address: addr } }); toast('Removed ' + addr); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+
+async function renderSites() {
+  const c = document.getElementById('content');
+  c.innerHTML = '<div class="muted">Loading…</div>';
+  try {
+    const d = await api('/api/sites');
+    c.innerHTML = `
+      <div class="page-head"><h2>Websites (Nginx + PHP-FPM)</h2><button class="btn sm" onclick="renderSites()">Refresh</button></div>
+      <div class="card">
+        <form class="form-grid" onsubmit="addSite(event)">
+          <div><label>Domain</label><input id="siteDomain" placeholder="app.example.com" required /></div>
+          <div><label>Type</label><select id="siteType" onchange="document.getElementById('proxyWrap').style.display=this.value==='proxy'?'block':'none'">
+            <option value="php">PHP ${esc(CFG.php_version)} (FPM)</option>
+            <option value="static">Static HTML</option>
+            <option value="proxy">Reverse Proxy</option>
+          </select></div>
+          <div id="proxyWrap" style="display:none"><label>Upstream URL</label><input id="siteProxy" placeholder="http://127.0.0.1:3000" /></div>
+          <div><button class="btn primary" type="submit">Add Website</button></div>
+        </form>
+        <p class="muted" style="margin:.7rem 0 0;font-size:12px">Point the domain's DNS <code>A</code> record to <code>${esc(CFG.server_ip)}</code> (DNS-only in Cloudflare). Mox handles HTTPS automatically and forwards to Nginx on <code>127.0.0.1:${esc(CFG.nginx_port)}</code>.</p>
+      </div>
+      <div class="card">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Domain</th><th>Type</th><th>Root / Target</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${d.sites.length ? d.sites.map(s => `<tr>
+              <td class="mono"><a href="https://${esc(s.domain)}/" target="_blank"><strong>${esc(s.domain)}</strong> ↗</a></td>
+              <td><span class="pill accent">${esc(s.type)}</span></td>
+              <td class="mono muted">${esc(s.type==='proxy'?s.proxy_url:s.root)}</td>
+              <td><span class="pill ${s.enabled?'ok':'bad'}">${s.enabled?'active':'paused'}</span></td>
+              <td class="btn-row">
+                ${s.type==='proxy'?'':`<button class="btn sm" onclick="openFiles('${esc(s.domain)}','public')">Files</button>`}
+                <button class="btn sm" onclick="toggleSite('${esc(s.domain)}', ${!s.enabled})">${s.enabled?'Disable':'Enable'}</button>
+                <button class="btn sm danger" onclick="rmSite('${esc(s.domain)}')">Delete</button>
+              </td>
+            </tr>`).join('') : '<tr><td colspan="5" class="muted">No websites yet. Add one above.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function addSite(e) {
+  e.preventDefault();
+  try {
+    const r = await api('/api/sites', { method:'POST', body:{ domain: siteDomain.value, type: siteType.value, proxy_url: siteProxy.value } });
+    toast('Website ready: https://' + r.domain + '/');
+    renderSites();
+  } catch (err) { toast(err.message, 'err'); }
+}
+async function toggleSite(dom, enable) {
+  try { await api('/api/sites/' + encodeURIComponent(dom) + '/toggle', { method:'POST', body:{ enabled: enable } }); toast('Updated ' + dom); renderSites(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmSite(dom) {
+  if (!confirm('Delete website ' + dom + '?')) return;
+  const delFiles = confirm('Also DELETE all files in /var/www/' + dom + ' ?');
+  try { await api('/api/sites/' + encodeURIComponent(dom) + '?delete_files=' + (delFiles?'1':'0'), { method:'DELETE' }); toast('Deleted ' + dom); renderSites(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+
+async function openFiles(dom, rel = 'public') {
+  openModal(`Files — ${dom} / ${rel}`, '<div class="muted">Loading…</div>');
+  try {
+    const d = await api(`/api/sites/${encodeURIComponent(dom)}/files?path=${encodeURIComponent(rel)}`);
+    const parent = rel.includes('/') ? rel.split('/').slice(0, -1).join('/') : '';
+    document.getElementById('modalBody').innerHTML = `
+      <div class="btn-row" style="margin-bottom:.75rem">
+        ${parent ? `<button class="btn sm" onclick="openFiles('${esc(dom)}','${esc(parent)}')">↑ Up</button>` : ''}
+        <button class="btn sm primary" onclick="editFile('${esc(dom)}','${esc(rel)}/' + (prompt('New filename (e.g. info.php):')||''), true)">+ New File</button>
+        <button class="btn sm" onclick="makeDir('${esc(dom)}','${esc(rel)}')">+ Folder</button>
+        <label class="btn sm" style="margin:0;cursor:pointer">Upload<input type="file" style="display:none" onchange="uploadFile('${esc(dom)}','${esc(rel)}',this.files[0])" /></label>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Name</th><th>Size</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${d.entries.map(en => `<tr>
+            <td class="mono">${en.is_dir ? `<a href="#" onclick="event.preventDefault();openFiles('${esc(dom)}','${esc(en.path)}')">📁 ${esc(en.name)}</a>` : esc(en.name)}</td>
+            <td class="muted">${en.is_dir ? '—' : fmtBytes(en.size)}</td>
+            <td class="btn-row">
+              ${en.is_dir ? '' : `<button class="btn sm" onclick="editFile('${esc(dom)}','${esc(en.path)}',false)">Edit</button>`}
+              <button class="btn sm danger" onclick="rmFile('${esc(dom)}','${esc(en.path)}','${esc(rel)}')">Delete</button>
+            </td>
+          </tr>`).join('') || '<tr><td colspan="3" class="muted">Empty directory</td></tr>'}
+        </tbody>
+      </table></div>`;
+  } catch (err) { document.getElementById('modalBody').innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+async function editFile(dom, rel, isNew) {
+  if (!rel || rel.endsWith('/')) return;
+  let content = '';
+  if (!isNew) {
+    try { content = (await api(`/api/sites/${encodeURIComponent(dom)}/file?path=${encodeURIComponent(rel)}`)).content; }
+    catch (err) { return toast(err.message, 'err'); }
+  }
+  const dir = rel.includes('/') ? rel.split('/').slice(0,-1).join('/') : 'public';
+  openModal(`Edit — ${rel}`, `<textarea id="fileEditor" class="mono" rows="18" style="width:100%">${esc(content)}</textarea><div class="btn-row" style="margin-top:.75rem;justify-content:space-between"><button class="btn sm" onclick="openFiles('${esc(dom)}','${esc(dir)}')">← Back</button><button class="btn primary" onclick="saveFile('${esc(dom)}','${esc(rel)}','${esc(dir)}')">Save File</button></div>`);
+}
+async function saveFile(dom, rel, dir) {
+  try { await api(`/api/sites/${encodeURIComponent(dom)}/file`, { method:'PUT', body:{ path: rel, content: document.getElementById('fileEditor').value } }); toast('Saved ' + rel); openFiles(dom, dir); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function makeDir(dom, rel) {
+  const n = prompt('Folder name:'); if (!n) return;
+  try { await api(`/api/sites/${encodeURIComponent(dom)}/mkdir`, { method:'POST', body:{ path: rel + '/' + n } }); openFiles(dom, rel); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function uploadFile(dom, rel, file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const b64 = reader.result.split(',')[1];
+    try { await api(`/api/sites/${encodeURIComponent(dom)}/upload`, { method:'POST', body:{ path: rel + '/' + file.name, data_b64: b64 } }); toast('Uploaded ' + file.name); openFiles(dom, rel); }
+    catch (err) { toast(err.message, 'err'); }
+  };
+  reader.readAsDataURL(file);
+}
+async function rmFile(dom, target, dir) {
+  if (!confirm('Delete ' + target + '?')) return;
+  try { await api(`/api/sites/${encodeURIComponent(dom)}/file?path=${encodeURIComponent(target)}`, { method:'DELETE' }); toast('Deleted'); openFiles(dom, dir); }
+  catch (err) { toast(err.message, 'err'); }
+}
+
+async function renderDbs() {
+  const c = document.getElementById('content');
+  c.innerHTML = '<div class="muted">Loading…</div>';
+  try {
+    const d = await api('/api/dbs');
+    c.innerHTML = `
+      <div class="page-head"><h2>SQLite Databases</h2><button class="btn sm" onclick="renderDbs()">Refresh</button></div>
+      <div class="card">
+        <form class="form-grid" onsubmit="addDb(event)">
+          <div><label>New Database Name</label><input id="newDbName" placeholder="myapp" required /></div>
+          <div><button class="btn primary" type="submit">Create SQLite DB</button></div>
+        </form>
+        <p class="muted" style="margin:.65rem 0 0;font-size:12px">Stored in <code class="mono">${esc(d.dir)}/&lt;name&gt;.db</code> (WAL mode, <code>www-data</code> writable). PHP PDO: <code>new PDO('sqlite:${esc(d.dir)}/&lt;name&gt;.db')</code></p>
+      </div>
+      <div class="card">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Name</th><th>Path</th><th>Tables</th><th>Size</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${d.databases.length ? d.databases.map(db => `<tr>
+              <td class="mono"><strong>${esc(db.name)}</strong></td>
+              <td class="mono muted">${esc(db.path)}</td>
+              <td>${db.tables}</td>
+              <td class="muted">${fmtBytes(db.size)}</td>
+              <td class="btn-row">
+                <button class="btn sm" onclick="openDb('${esc(db.name)}')">Query / Tables</button>
+                <a class="btn sm" href="/panel/api/dbs/${encodeURIComponent(db.name)}/download">Download</a>
+                <button class="btn sm danger" onclick="rmDb('${esc(db.name)}')">Delete</button>
+              </td>
+            </tr>`).join('') : '<tr><td colspan="5" class="muted">No SQLite databases yet.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function addDb(e) {
+  e.preventDefault();
+  try { await api('/api/dbs', { method:'POST', body:{ name: newDbName.value } }); toast('Created database'); renderDbs(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmDb(name) {
+  if (!confirm('Permanently delete SQLite database "' + name + '"?')) return;
+  try { await api('/api/dbs/' + encodeURIComponent(name), { method:'DELETE' }); toast('Deleted ' + name); renderDbs(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function openDb(name) {
+  openModal('SQLite — ' + name, '<div class="muted">Loading…</div>');
+  try {
+    const d = await api('/api/dbs/' + encodeURIComponent(name) + '/tables');
+    const first = d.tables[0]?.name;
+    document.getElementById('modalBody').innerHTML = `
+      <div class="stat-label" style="margin-bottom:.4rem">Tables (${d.tables.length})</div>
+      <div class="btn-row" style="margin-bottom:.85rem">${d.tables.map(t => `<button class="btn sm" onclick="document.getElementById('sqlBox').value='SELECT * FROM &quot;${esc(t.name)}&quot; LIMIT 50;';runSql('${esc(name)}')">${esc(t.name)} (${t.rows})</button>`).join('') || '<span class="muted">No tables yet</span>'}</div>
+      <label>SQL Query</label>
+      <textarea id="sqlBox" class="mono" rows="4" placeholder="CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);">${first ? `SELECT * FROM "${first}" LIMIT 50;` : ''}</textarea>
+      <div class="btn-row" style="margin-top:.55rem"><button class="btn primary sm" onclick="runSql('${esc(name)}')">Run SQL</button></div>
+      <div id="sqlOut" style="margin-top:.85rem"></div>`;
+  } catch (err) { document.getElementById('modalBody').innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+async function runSql(name) {
+  const out = document.getElementById('sqlOut');
+  out.innerHTML = '<div class="muted">Running…</div>';
+  try {
+    const r = await api('/api/dbs/' + encodeURIComponent(name) + '/query', { method:'POST', body:{ sql: document.getElementById('sqlBox').value } });
+    if (r.columns.length) {
+      out.innerHTML = `<div class="table-wrap"><table><thead><tr>${r.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(row=>`<tr>${row.map(v=>`<td class="mono">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${r.truncated?'<p class="muted">Showing first 500 rows.</p>':''}`;
+    } else {
+      out.innerHTML = `<span class="pill ok">Done · rows affected: ${r.changes}</span>`;
+    }
+  } catch (err) { out.innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+
+async function renderApi() {
+  const c = document.getElementById('content');
+  try {
+    const k = await api('/api/settings/api-key');
+    const base = `https://${CFG.panel_domain}/panel/api`;
+    c.innerHTML = `
+      <div class="page-head"><h2>API & Settings</h2></div>
+      <div class="card">
+        <div class="stat-label" style="margin-bottom:.5rem">REST API Bearer Key</div>
+        <p class="muted" style="margin-top:0">Current key prefix: <code class="mono">${esc(k.prefix)}…</code></p>
+        <button class="btn primary sm" onclick="rotateKey()">Rotate & Reveal New Key</button>
+        <div id="newKeyBox" style="margin-top:.75rem"></div>
+        <pre class="box"># List mail domains & accounts
+curl -H "Authorization: Bearer YOUR_KEY" ${esc(base)}/mail
+
+# Add mail account
+curl -X POST -H "Authorization: Bearer YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{"account":"hello","email":"hello@example.com","password":"StrongPassword123!"}' \\
+  ${esc(base)}/mail/accounts
+
+# Add catch-all address
+curl -X POST -H "Authorization: Bearer YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{"address":"@example.com","account":"all"}' \\
+  ${esc(base)}/mail/addresses
+
+# Add PHP / static / proxy website
+curl -X POST -H "Authorization: Bearer YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{"domain":"site.example.com","type":"php"}' \\
+  ${esc(base)}/sites
+
+# Create SQLite database
+curl -X POST -H "Authorization: Bearer YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{"name":"myapp"}' \\
+  ${esc(base)}/dbs</pre>
+      </div>
+      <div class="card">
+        <div class="stat-label" style="margin-bottom:.7rem">Change Panel Password</div>
+        <form class="form-grid" onsubmit="changePanelPw(event)">
+          <div><label>Current Password</label><input id="curPw" type="password" required /></div>
+          <div><label>New Password</label><input id="newPw" type="password" required /></div>
+          <div><button class="btn primary" type="submit">Update Password</button></div>
+        </form>
+      </div>`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function rotateKey() {
+  if (!confirm('Generate a new API key? The old key will immediately stop working.')) return;
+  try {
+    const r = await api('/api/settings/api-key/rotate', { method:'POST' });
+    document.getElementById('newKeyBox').innerHTML = `<div class="pill ok">New key (save now — shown once):</div><pre class="box">${esc(r.api_key)}</pre>`;
+    toast('API key rotated');
+  } catch (err) { toast(err.message, 'err'); }
+}
+async function changePanelPw(e) {
+  e.preventDefault();
+  try {
+    await api('/api/settings/password', { method:'POST', body:{ current: curPw.value, new_password: newPw.value } });
+    curPw.value = ''; newPw.value = ''; toast('Panel password updated');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+(async () => {
+  try {
+    CFG = await api('/api/config');
+    document.title = CFG.panel_name;
+    document.getElementById('loginBrand').textContent = CFG.panel_name;
+    document.getElementById('sideBrand').textContent = CFG.panel_name;
+    document.getElementById('linkAdmin').href = `https://${CFG.mail_host}/admin/`;
+    document.getElementById('linkWebmail').href = `https://${CFG.mail_host}/webmail/`;
+  } catch {}
+  api('/api/me').then(r => r.authenticated ? showApp() : showLogin()).catch(() => showLogin());
+})();
+</script>
+</body>
+</html>
