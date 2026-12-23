@@ -131,7 +131,7 @@ pre.box { background: var(--surface-2); border: 1px solid var(--border); border-
 <div id="toast"></div>
 
 <script>
-let CFG = { panel_name:'ShivPanel', panel_domain:location.hostname, mail_host:location.hostname, server_ip:'127.0.0.1', php_version:'8.3', db_dir:'/srv/databases', nginx_port:8088 };
+let CFG = { panel_name:'ShivPanel', panel_domain:location.hostname, mail_host:location.hostname, server_ip:'127.0.0.1', php_version:'8.3', db_dir:'/srv/databases', nginx_port:8088, web_user:'www-data' };
 let currentTab = 'overview';
 
 const api = async (path, opts = {}) => {
@@ -493,7 +493,7 @@ async function renderDbs() {
           <div><label>New Database Name</label><input id="newDbName" placeholder="myapp" required /></div>
           <div><button class="btn primary" type="submit">Create SQLite DB</button></div>
         </form>
-        <p class="muted" style="margin:.65rem 0 0;font-size:12px">Stored in <code class="mono">${esc(d.dir)}/&lt;name&gt;.db</code> (WAL mode, <code>www-data</code> writable). PHP PDO: <code>new PDO('sqlite:${esc(d.dir)}/&lt;name&gt;.db')</code></p>
+        <p class="muted" style="margin:.65rem 0 0;font-size:12px">Stored in <code class="mono">${esc(d.dir)}/&lt;name&gt;.db</code> (WAL mode, <code>${esc(CFG.web_user || 'www-data')}</code> writable). PHP PDO: <code>new PDO('sqlite:${esc(d.dir)}/&lt;name&gt;.db')</code></p>
       </div>
       <div class="card">
         <div class="table-wrap"><table>

@@ -4,6 +4,16 @@ All notable changes to ShivPanel are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Multi-distro Linux support in `install.sh` for Debian/Ubuntu (`apt-get`), RHEL/Fedora/Rocky/Alma/CentOS/Amazon Linux (`dnf`/`yum`), Arch/Manjaro (`pacman`), openSUSE (`zypper`), and Alpine Linux (`apk`).
+- `OpenRC` init system support alongside `systemd` in both `install.sh` and `panel/app.py`.
+- Distro-agnostic runtime settings in `config.json` (`web_user`, `web_group`, `nginx_avail_dir`, `nginx_enabled_dir`, `init_system`, `mox_service`, `nginx_service`, `unbound_service`) with backward-compatible Debian/Ubuntu defaults.
+- Portable inline Nginx FastCGI directives (replaces Debian-only `snippets/fastcgi-php.conf`) and automatic `conf.d` vhost handling.
+- SELinux configuration (`httpd_can_network_connect` and file context labeling when `semanage` is available) for enforcing RHEL/Fedora systems.
+- Unit tests for `sites-available`/`sites-enabled` vs `conf.d` vhost syncing, portable FastCGI rendering, and `systemd`/`OpenRC` service helpers.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

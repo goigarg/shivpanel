@@ -39,6 +39,20 @@ flowchart LR
 
 Both internal ports are configurable via `NGINX_PORT` and `PANEL_PORT` in `config.env`.
 
+## Distro Compatibility Matrix
+
+`install.sh` detects the package manager, init system (`systemd` / `OpenRC`), web user, Nginx layout, and PHP-FPM paths automatically, then writes them into `/opt/shivpanel/config.json` so `panel/app.py` stays completely distro-agnostic.
+
+| Family | Package Manager | Init System | Default Web User | Nginx Vhost Dir | PHP-FPM Pool / Socket |
+| --- | --- | --- | --- | --- | --- |
+| Debian / Ubuntu | `apt-get` | `systemd` | `www-data:www-data` | `sites-available` + `sites-enabled` | `/etc/php/<ver>/fpm/pool.d/www.conf` · `/run/php/php<ver>-fpm.sock` |
+| RHEL / Fedora / Rocky / Alma / Amazon | `dnf` / `yum` | `systemd` | `nginx:nginx` | `/etc/nginx/conf.d` | `/etc/php-fpm.d/www.conf` · `/run/php-fpm/www.sock` |
+| Arch / Manjaro / EndeavourOS | `pacman` | `systemd` | `http:http` | `/etc/nginx/conf.d` | `/etc/php/php-fpm.d/www.conf` · `/run/php-fpm/php-fpm.sock` |
+| openSUSE | `zypper` | `systemd` | `nginx` (fallback `wwwrun`) | `/etc/nginx/conf.d` | `/etc/php8/fpm/php-fpm.d/www.conf` · `/run/php-fpm/www.sock` |
+| Alpine Linux | `apk` | `OpenRC` | `nginx:nginx` | `/etc/nginx/conf.d` | `/etc/php8x/php-fpm.d/www.conf` · `/run/php-fpm/php8x-fpm.sock` |
+
+Nginx PHP vhosts use portable inline FastCGI directives (`fastcgi_split_path_info`, `fastcgi_params`, `SCRIPT_FILENAME`) rather than Debian's `snippets/fastcgi-php.conf`.
+
 ## Filesystem Layout
 
 | Path | Permissions | Description |
@@ -52,9 +66,9 @@ Both internal ports are configurable via `NGINX_PORT` and `PANEL_PORT` in `confi
 | `/home/mox/config/domains.conf` | `0640` (`mox:root`) | Mail domains & managed `WebHandlers` blocks |
 | `/home/mox/config/webadmin.css` | `0640` (`mox:root`) | Custom Mox admin theme |
 | `/home/mox/config/webmail.css` | `0640` (`mox:root`) | Custom Mox webmail theme |
-| `/etc/nginx/sites-available/sp-*.conf` | — | Managed per-site Nginx vhosts |
-| `/var/www/<domain>/public/` | `www-data:www-data` | Static / PHP document root |
-| `/srv/databases/<name>.db` | `0664` (`www-data:www-data`, dir `2775`) | SQLite 3 databases (WAL mode) |
+| `/etc/nginx/sites-available/sp-*.conf` *(Debian/Ubuntu)* or `/etc/nginx/conf.d/sp-*.conf` | — | Managed per-site Nginx vhosts |
+| `/var/www/<domain>/public/` | `<web_user>:<web_group>` | Static / PHP document root |
+| `/srv/databases/<name>.db` | `0664` (`<web_user>:<web_group>`, dir `2775`) | SQLite 3 databases (WAL mode) |
 
 ## How Config Syncing Works
 

@@ -1,7 +1,7 @@
 # ShivPanel
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![OS](https://img.shields.io/badge/OS-Ubuntu%2022.04%2B%20%7C%20Debian%2012%2B-informational.svg)](#requirements)
+[![OS](https://img.shields.io/badge/OS-Linux%20(Debian%20%7C%20RHEL%20%7C%20Arch%20%7C%20SUSE%20%7C%20Alpine)-informational.svg)](#requirements)
 [![Python](https://img.shields.io/badge/Python-3%20stdlib%20only-3776AB.svg)](#what-it-installs)
 [![Web%20Server](https://img.shields.io/badge/Apache-none%20%2F%20Nginx%20light-22c55e.svg)](#why-low-ram)
 
@@ -35,10 +35,17 @@ Traditional hosting panels bundle Apache, MariaDB/MySQL, Postfix, Dovecot, SpamA
 
 ## Requirements
 
-- Fresh **Ubuntu 22.04 / 24.04+** or **Debian 12+** VPS (`amd64` / `arm64`)
+- Fresh Linux VPS (`amd64` / `arm64`) with **systemd** or **OpenRC**:
+  - **Debian / Ubuntu** family (`apt-get`): Ubuntu 22.04/24.04+, Debian 12+, etc.
+  - **RHEL / Fedora** family (`dnf` / `yum`): Fedora, Rocky Linux, AlmaLinux, RHEL, CentOS Stream, Amazon Linux
+  - **Arch** family (`pacman`): Arch Linux, Manjaro, EndeavourOS
+  - **openSUSE** family (`zypper`): Leap, Tumbleweed
+  - **Alpine Linux** (`apk`, OpenRC)
 - Root access (`sudo`)
 - A domain you control for mail and panel DNS records
-- No conflicting service (such as `apache2`) bound to ports `80`/`443`
+- No conflicting service (such as `apache2` or `httpd`) bound to ports `80`/`443`
+
+> **Note:** On non-Debian distros, `install.sh` backs up `/etc/nginx/nginx.conf` to `/etc/nginx/nginx.conf.pre-shivpanel` and writes a minimal localhost-only config so stock `listen 80;` blocks don't conflict with Mox. On SELinux-enforcing RHEL/Fedora systems, it enables `httpd_can_network_connect` and labels web/DB directories when `semanage` is installed. On Alpine, it installs `gcompat` automatically if needed by the Mox binary.
 
 ## Quick Start
 
@@ -122,7 +129,7 @@ Additional path and port overrides in `config.env`: `PANEL_NAME`, `NGINX_PORT` (
 
 ```text
 ShivPanel/
-├── install.sh                 # Main idempotent Ubuntu/Debian installer
+├── install.sh                 # Main idempotent multi-distro Linux installer
 ├── config.example.env         # Template for unattended installs (copy to config.env)
 ├── panel/
 │   ├── app.py                 # Zero-dependency Python 3 backend + REST API
@@ -159,8 +166,10 @@ See [docs/api.md](docs/api.md) for endpoint details and `curl` examples, and [do
 ## Quick Verification & Troubleshooting
 
 ```bash
-# Service status
+# Service status (systemd)
 systemctl status mox nginx shivpanel php*-fpm
+# Or on OpenRC (Alpine)
+rc-status
 
 # Logs
 journalctl -u shivpanel -n 50 --no-pager

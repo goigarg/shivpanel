@@ -38,9 +38,17 @@ DEFAULT_CONFIG = {
     "mox_dir": "/home/mox",
     "db_dir": "/srv/databases",
     "web_root": "/var/www",
+    "web_user": "www-data",
+    "web_group": "www-data",
     "nginx_port": 8088,
+    "nginx_avail_dir": "/etc/nginx/sites-available",
+    "nginx_enabled_dir": "/etc/nginx/sites-enabled",
     "panel_host": "127.0.0.1",
     "panel_port": 8090,
+    "init_system": "systemd",
+    "mox_service": "mox",
+    "nginx_service": "nginx",
+    "unbound_service": "unbound",
     "php_version": "8.3",
     "php_fpm_service": "php8.3-fpm",
     "php_fpm_sock": "/run/php/php8.3-fpm.sock",
@@ -66,9 +74,16 @@ def load_config() -> dict:
 CFG = load_config()
 DB_DIR = Path(CFG["db_dir"])
 WEB_ROOT_BASE = Path(CFG["web_root"])
-NGINX_AVAIL = Path("/etc/nginx/sites-available")
-NGINX_ENABLED = Path("/etc/nginx/sites-enabled")
+WEB_USER = str(CFG.get("web_user") or "www-data")
+WEB_GROUP = str(CFG.get("web_group") or WEB_USER)
+NGINX_AVAIL = Path(CFG.get("nginx_avail_dir") or "/etc/nginx/sites-available")
+_enabled_raw = str(CFG.get("nginx_enabled_dir") if CFG.get("nginx_enabled_dir") is not None else "/etc/nginx/sites-enabled").strip()
+NGINX_ENABLED: Path | None = Path(_enabled_raw) if _enabled_raw else None
 NGINX_INTERNAL_PORT = int(CFG["nginx_port"])
+INIT_SYSTEM = str(CFG.get("init_system") or "systemd").strip().lower()
+MOX_SERVICE = str(CFG.get("mox_service") or "mox")
+NGINX_SERVICE = str(CFG.get("nginx_service") or "nginx")
+UNBOUND_SERVICE = str(CFG.get("unbound_service") or "unbound")
 MOX_DIR = Path(CFG["mox_dir"])
 MOX_BIN = MOX_DIR / "mox"
 DOMAINS_CONF = MOX_DIR / "config" / "domains.conf"
@@ -118,11 +133,18 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def chown_web(path: Path) -> None:
+    try:
+        shutil.chown(path, user=WEB_USER, group=WEB_GROUP)
+    except Exception:
+        pass
+
+
 def init_db() -> tuple[str | None, str | None]:
     DB_DIR.mkdir(parents=True, exist_ok=True)
     WEB_ROOT_BASE.mkdir(parents=True, exist_ok=True)
+    chown_web(DB_DIR)
     try:
-        shutil.chown(DB_DIR, user="www-data", group="www-data")
         os.chmod(DB_DIR, 0o2775)
     except Exception:
         pass
@@ -229,7 +251,18 @@ def mox_cmd(subargs: list[str], stdin_text: str | None = None, timeout: int = 30
     return run_cmd([str(MOX_BIN), *subargs], cwd=MOX_DIR, stdin_text=stdin_text, timeout=timeout)
 
 
+def service_action(name: str, action: str, timeout: int = 20) -> tuple[int, str, str]:
+    if INIT_SYSTEM == "openrc":
+        return run_cmd(["rc-service", name, action], timeout=timeout)
+    return run_cmd(["systemctl", action, name], timeout=timeout)
+
+
 def service_state(name: str) -> str:
+    if INIT_SYSTEM == "openrc":
+        code, out, _ = run_cmd(["rc-service", name, "status"], timeout=5)
+        if code == 0:
+            return "active"
+        return "inactive" if not out.strip() else "inactive"
     code, out, _ = run_cmd(["systemctl", "is-active", name], timeout=5)
     return out.strip() if code == 0 else (out.strip() or "inactive")
 
@@ -260,10 +293,10 @@ def get_system_stats() -> dict:
         pass
 
     services = {
-        "mox": service_state("mox"),
-        "nginx": service_state("nginx"),
+        "mox": service_state(MOX_SERVICE),
+        "nginx": service_state(NGINX_SERVICE),
         PHP_SERVICE: service_state(PHP_SERVICE),
-        "unbound": service_state("unbound"),
+        "unbound": service_state(UNBOUND_SERVICE),
     }
     return {
         "mem_total": mem_total,
@@ -379,8 +412,13 @@ server {{
     }}
 
     location ~ \\.php$ {{
-        include snippets/fastcgi-php.conf;
+        try_files $uri =404;
+        fastcgi_split_path_info ^(.+?\\.php)(/.*)$;
         fastcgi_pass unix:{PHP_SOCK};
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param PATH_INFO $fastcgi_path_info;
         fastcgi_param HTTPS on;
         fastcgi_param HTTP_X_FORWARDED_PROTO https;
     }}
@@ -407,6 +445,38 @@ server {{
     return header + body
 
 
+def write_nginx_vhosts(sites: list[dict]) -> None:
+    NGINX_AVAIL.mkdir(parents=True, exist_ok=True)
+    use_symlinks = NGINX_ENABLED is not None and NGINX_ENABLED != NGINX_AVAIL
+    if use_symlinks and NGINX_ENABLED is not None:
+        NGINX_ENABLED.mkdir(parents=True, exist_ok=True)
+        managed_names = {f"sp-{s['domain']}.conf" for s in sites}
+        for p in list(NGINX_ENABLED.glob("sp-*.conf")):
+            if p.name not in managed_names:
+                p.unlink(missing_ok=True)
+        for p in list(NGINX_AVAIL.glob("sp-*.conf")):
+            if p.name not in managed_names:
+                p.unlink(missing_ok=True)
+        for s in sites:
+            avail = NGINX_AVAIL / f"sp-{s['domain']}.conf"
+            enabled = NGINX_ENABLED / f"sp-{s['domain']}.conf"
+            avail.write_text(render_nginx_vhost(s))
+            if s["enabled"]:
+                if not enabled.exists():
+                    enabled.symlink_to(avail)
+            else:
+                enabled.unlink(missing_ok=True)
+    else:
+        # conf.d / http.d style: write only enabled sites directly to the included dir
+        active_names = {f"sp-{s['domain']}.conf" for s in sites if s["enabled"]}
+        for p in list(NGINX_AVAIL.glob("sp-*.conf")):
+            if p.name not in active_names:
+                p.unlink(missing_ok=True)
+        for s in sites:
+            if s["enabled"]:
+                (NGINX_AVAIL / f"sp-{s['domain']}.conf").write_text(render_nginx_vhost(s))
+
+
 def sync_nginx_and_mox() -> None:
     with db_connect() as conn:
         rows = conn.execute(
@@ -414,31 +484,12 @@ def sync_nginx_and_mox() -> None:
         ).fetchall()
     sites = [dict(r) for r in rows]
 
-    NGINX_AVAIL.mkdir(parents=True, exist_ok=True)
-    NGINX_ENABLED.mkdir(parents=True, exist_ok=True)
-    managed_names = {f"sp-{s['domain']}.conf" for s in sites}
-
-    for p in list(NGINX_ENABLED.glob("sp-*.conf")):
-        if p.name not in managed_names:
-            p.unlink(missing_ok=True)
-    for p in list(NGINX_AVAIL.glob("sp-*.conf")):
-        if p.name not in managed_names:
-            p.unlink(missing_ok=True)
-
-    for s in sites:
-        avail = NGINX_AVAIL / f"sp-{s['domain']}.conf"
-        enabled = NGINX_ENABLED / f"sp-{s['domain']}.conf"
-        avail.write_text(render_nginx_vhost(s))
-        if s["enabled"]:
-            if not enabled.exists():
-                enabled.symlink_to(avail)
-        else:
-            enabled.unlink(missing_ok=True)
+    write_nginx_vhosts(sites)
 
     code, out, err = run_cmd(["nginx", "-t"])
     if code != 0:
         raise RuntimeError(f"Nginx config test failed: {err or out}")
-    run_cmd(["systemctl", "reload", "nginx"])
+    service_action(NGINX_SERVICE, "reload")
 
     if not DOMAINS_CONF.exists():
         return
@@ -498,7 +549,7 @@ def sync_nginx_and_mox() -> None:
 
     def _delayed_mox_restart() -> None:
         time.sleep(0.8)
-        run_cmd(["systemctl", "restart", "mox.service"], timeout=20)
+        service_action(MOX_SERVICE, "restart", timeout=20)
 
     threading.Thread(target=_delayed_mox_restart, daemon=True).start()
 
@@ -698,6 +749,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "php_version": PHP_VER,
                     "db_dir": str(DB_DIR),
                     "nginx_port": NGINX_INTERNAL_PORT,
+                    "web_user": WEB_USER,
                 })
                 return
 
@@ -931,10 +983,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     elif stype == "static" and not (pub / "index.html").exists():
                         (pub / "index.html").write_text(starter_html(domain))
                     for p in [WEB_ROOT_BASE / domain, pub, *pub.iterdir()]:
-                        try:
-                            shutil.chown(p, user="www-data", group="www-data")
-                        except Exception:
-                            pass
+                        chown_web(p)
 
                 with db_connect() as conn:
                     existing = conn.execute("SELECT domain FROM sites WHERE domain = ?", (domain,)).fetchone()
@@ -1020,10 +1069,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     target = safe_site_path(domain, rel)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(content, encoding="utf-8")
-                    try:
-                        shutil.chown(target, user="www-data", group="www-data")
-                    except Exception:
-                        pass
+                    chown_web(target)
                     self.send_json({"ok": True})
                     return
                 if method == "DELETE":
@@ -1050,10 +1096,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 rel = str(body.get("path", "")).strip()
                 target = safe_site_path(domain, rel)
                 target.mkdir(parents=True, exist_ok=True)
-                try:
-                    shutil.chown(target, user="www-data", group="www-data")
-                except Exception:
-                    pass
+                chown_web(target)
                 self.send_json({"ok": True})
                 return
 
@@ -1070,10 +1113,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 target = safe_site_path(domain, rel)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
-                try:
-                    shutil.chown(target, user="www-data", group="www-data")
-                except Exception:
-                    pass
+                chown_web(target)
                 self.send_json({"ok": True, "size": len(data)})
                 return
 
@@ -1111,8 +1151,8 @@ class PanelHandler(BaseHTTPRequestHandler):
                 with sqlite3.connect(dbp) as c:
                     c.execute("PRAGMA journal_mode=WAL;")
                     c.commit()
+                chown_web(dbp)
                 try:
-                    shutil.chown(dbp, user="www-data", group="www-data")
                     os.chmod(dbp, 0o664)
                 except Exception:
                     pass

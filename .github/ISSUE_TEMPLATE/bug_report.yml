@@ -10,7 +10,7 @@ body:
     id: os
     attributes:
       label: OS & architecture
-      placeholder: e.g. Ubuntu 24.04 amd64, Debian 12 arm64
+      placeholder: e.g. Ubuntu 24.04 amd64, Rocky 9 amd64, Arch amd64, Alpine 3.21 arm64
     validations:
       required: true
   - type: input

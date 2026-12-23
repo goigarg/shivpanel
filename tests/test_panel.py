@@ -12,9 +12,10 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
-def _load_app(base_dir: Path):
+def _load_app(base_dir: Path, overrides: dict | None = None):
     cfg = {
         "panel_name": "TestPanel",
         "panel_domain": "panel.example.test",
@@ -24,14 +25,24 @@ def _load_app(base_dir: Path):
         "mox_dir": str(base_dir / "mox"),
         "db_dir": str(base_dir / "dbs"),
         "web_root": str(base_dir / "www"),
+        "web_user": "nginx",
+        "web_group": "nginx",
         "nginx_port": 8088,
+        "nginx_avail_dir": str(base_dir / "nginx" / "sites-available"),
+        "nginx_enabled_dir": str(base_dir / "nginx" / "sites-enabled"),
         "panel_host": "127.0.0.1",
         "panel_port": 8090,
+        "init_system": "systemd",
+        "mox_service": "mox",
+        "nginx_service": "nginx",
+        "unbound_service": "unbound",
         "php_version": "8.3",
-        "php_fpm_service": "php8.3-fpm",
-        "php_fpm_sock": "/run/php/php8.3-fpm.sock",
+        "php_fpm_service": "php-fpm",
+        "php_fpm_sock": "/run/php-fpm/www.sock",
         "reserved_domains": ["panel.example.test", "mail.example.test", "localhost"],
     }
+    if overrides:
+        cfg.update(overrides)
     (base_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     os.environ["SHIVPANEL_BASE_DIR"] = str(base_dir)
 
@@ -101,7 +112,10 @@ class ShivPanelTests(unittest.TestCase):
             "proxy_url": "",
         })
         self.assertIn("listen 127.0.0.1:8088;", php_conf)
-        self.assertIn("fastcgi_pass unix:/run/php/php8.3-fpm.sock;", php_conf)
+        self.assertIn("fastcgi_pass unix:/run/php-fpm/www.sock;", php_conf)
+        self.assertNotIn("snippets/fastcgi-php.conf", php_conf)
+        self.assertIn("fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;", php_conf)
+        self.assertIn("fastcgi_param HTTPS on;", php_conf)
 
         static_conf = self.app.render_nginx_vhost({
             "domain": "static.example.test",
@@ -145,6 +159,49 @@ class ShivPanelTests(unittest.TestCase):
         self.assertIsNone(pw1)
         self.assertIsNone(key1)
         self.assertTrue((self.base / "data" / "panel.db").exists())
+
+    def test_write_nginx_vhosts_symlink_mode(self) -> None:
+        sites = [
+            {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},
+            {"domain": "off.example.test", "type": "static", "root": "/var/www/off/public", "proxy_url": "", "enabled": 0},
+        ]
+        self.app.write_nginx_vhosts(sites)
+        avail = self.base / "nginx" / "sites-available"
+        enabled = self.base / "nginx" / "sites-enabled"
+        self.assertTrue((avail / "sp-on.example.test.conf").exists())
+        self.assertTrue((avail / "sp-off.example.test.conf").exists())
+        self.assertTrue((enabled / "sp-on.example.test.conf").is_symlink())
+        self.assertFalse((enabled / "sp-off.example.test.conf").exists())
+
+    def test_write_nginx_vhosts_conf_d_mode(self) -> None:
+        conf_d = self.base / "nginx" / "conf.d"
+        app = _load_app(self.base, {"nginx_avail_dir": str(conf_d), "nginx_enabled_dir": ""})
+        sites = [
+            {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},
+            {"domain": "off.example.test", "type": "static", "root": "/var/www/off/public", "proxy_url": "", "enabled": 0},
+        ]
+        app.write_nginx_vhosts(sites)
+        self.assertTrue((conf_d / "sp-on.example.test.conf").exists())
+        self.assertFalse((conf_d / "sp-off.example.test.conf").exists())
+
+        # Disabling removes the file in conf.d mode
+        sites[0]["enabled"] = 0
+        app.write_nginx_vhosts(sites)
+        self.assertFalse((conf_d / "sp-on.example.test.conf").exists())
+
+    def test_service_helpers_systemd_and_openrc(self) -> None:
+        with mock.patch.object(self.app, "run_cmd", return_value=(0, "active\n", "")) as m:
+            self.assertEqual(self.app.service_state("nginx"), "active")
+            m.assert_called_with(["systemctl", "is-active", "nginx"], timeout=5)
+            self.app.service_action("nginx", "reload")
+            m.assert_called_with(["systemctl", "reload", "nginx"], timeout=20)
+
+        openrc_app = _load_app(self.base, {"init_system": "openrc"})
+        with mock.patch.object(openrc_app, "run_cmd", return_value=(0, " * status: started\n", "")) as m:
+            self.assertEqual(openrc_app.service_state("nginx"), "active")
+            m.assert_called_with(["rc-service", "nginx", "status"], timeout=5)
+            openrc_app.service_action("mox", "restart")
+            m.assert_called_with(["rc-service", "mox", "restart"], timeout=20)
 
 
 if __name__ == "__main__":
