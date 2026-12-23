@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - SELinux configuration (`httpd_can_network_connect` and file context labeling when `semanage` is available) for enforcing RHEL/Fedora systems.
 - Unit tests for `sites-available`/`sites-enabled` vs `conf.d` vhost syncing, portable FastCGI rendering, and `systemd`/`OpenRC` service helpers.
 
+### Changed
+- **Single-domain support**: removed the `^/$` → `/panel/` redirect from `install.sh`, stopped auto-reserving `panel_domain` and `mail_host` in `panel/app.py` and `config.json` (only `localhost` is reserved by default), updated `Panel URL` summary to `https://<panel_domain>/panel/`, and updated `sync_nginx_and_mox()` to insert `SHIVPANEL_SITES_START`…`SHIVPANEL_SITES_END` at the end of `WebHandlers:` so core `/panel/`, `/admin/`, and `/webmail/` handlers always match first.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

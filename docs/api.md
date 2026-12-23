@@ -64,7 +64,7 @@ Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, 
 
 ## Websites & File Manager
 
-Reserved domains (`panel_domain`, `mail_host`, `localhost`) cannot be registered as websites.
+Only `localhost` is reserved by default (so single-domain setups can host a website at `/` on the same domain used for `/panel/`, `/admin/`, and `/webmail/`). Any additional domains listed in `config.json`'s `reserved_domains` are also blocked.
 
 | Method | Path | Body / Query | Description |
 | --- | --- | --- | --- |

@@ -39,7 +39,7 @@ def _load_app(base_dir: Path, overrides: dict | None = None):
         "php_version": "8.3",
         "php_fpm_service": "php-fpm",
         "php_fpm_sock": "/run/php-fpm/www.sock",
-        "reserved_domains": ["panel.example.test", "mail.example.test", "localhost"],
+        "reserved_domains": ["localhost"],
     }
     if overrides:
         cfg.update(overrides)
@@ -78,12 +78,9 @@ class ShivPanelTests(unittest.TestCase):
 
     def test_validate_domain(self) -> None:
         self.assertEqual(self.app.validate_domain(" App.Example.COM. "), "app.example.com")
-        with self.assertRaises(ValueError):
-            self.app.validate_domain("panel.example.test")
-        self.assertEqual(
-            self.app.validate_domain("panel.example.test", allow_reserved=True),
-            "panel.example.test",
-        )
+        # panel_domain and mail_host are NOT auto-reserved (single-domain support)
+        self.assertEqual(self.app.validate_domain("panel.example.test"), "panel.example.test")
+        self.assertEqual(self.app.validate_domain("mail.example.test"), "mail.example.test")
         for bad in ("", "localhost", "bad domain.com", "http://example.com", "-a.com"):
             with self.assertRaises(ValueError):
                 self.app.validate_domain(bad, allow_reserved=True)
@@ -188,6 +185,53 @@ class ShivPanelTests(unittest.TestCase):
         sites[0]["enabled"] = 0
         app.write_nginx_vhosts(sites)
         self.assertFalse((conf_d / "sp-on.example.test.conf").exists())
+
+    def test_update_mox_webhandlers_inserts_sites_at_end(self) -> None:
+        sample = (
+            "Domains:\n"
+            "\texample.test:\n"
+            "\t\tClientSettingsDomain: example.test\n"
+            "WebHandlers:\n"
+            "# >>> SHIVPANEL_CORE_START\n"
+            "\t-\n"
+            "\t\tLogName: sp-core-admin\n"
+            "\t\tDomain: example.test\n"
+            "\t\tPathRegexp: ^/admin/\n"
+            "\t-\n"
+            "\t\tLogName: sp-core-webmail\n"
+            "\t\tDomain: example.test\n"
+            "\t\tPathRegexp: ^/webmail/\n"
+            "\t-\n"
+            "\t\tLogName: sp-core-panel\n"
+            "\t\tDomain: example.test\n"
+            "\t\tPathRegexp: ^/panel/\n"
+            "# <<< SHIVPANEL_CORE_END\n"
+            "\n"
+            "# Trailing section\n"
+            "MonitorDNSBLs:\n"
+            "\t- zen.spamhaus.org\n"
+        )
+        sites = [
+            {"domain": "example.test", "enabled": 1},
+            {"domain": "disabled.test", "enabled": 0},
+        ]
+        updated = self.app.update_mox_webhandlers(sample, sites, 8088)
+        self.assertIn("# >>> SHIVPANEL_SITES_START", updated)
+        self.assertIn("LogName: sp-example.test", updated)
+        self.assertNotIn("sp-disabled.test", updated)
+        # Core routes must appear BEFORE sites block, and sites block BEFORE MonitorDNSBLs:
+        self.assertLess(updated.index("sp-core-admin"), updated.index("SHIVPANEL_SITES_START"))
+        self.assertLess(updated.index("sp-core-webmail"), updated.index("SHIVPANEL_SITES_START"))
+        self.assertLess(updated.index("sp-core-panel"), updated.index("SHIVPANEL_SITES_START"))
+        self.assertLess(updated.index("SHIVPANEL_CORE_END"), updated.index("SHIVPANEL_SITES_START"))
+        self.assertLess(updated.index("SHIVPANEL_SITES_END"), updated.index("# Trailing section"))
+        self.assertLess(updated.index("SHIVPANEL_SITES_END"), updated.index("MonitorDNSBLs:"))
+
+        # Re-running with no active sites cleanly removes the sites block
+        cleared = self.app.update_mox_webhandlers(updated, [], 8088)
+        self.assertNotIn("SHIVPANEL_SITES_START", cleared)
+        self.assertIn("sp-core-panel", cleared)
+        self.assertIn("MonitorDNSBLs:", cleared)
 
     def test_service_helpers_systemd_and_openrc(self) -> None:
         with mock.patch.object(self.app, "run_cmd", return_value=(0, "active\n", "")) as m:

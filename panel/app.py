@@ -62,10 +62,6 @@ def load_config() -> dict:
         loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         cfg.update(loaded)
     reserved = {d.strip().lower() for d in cfg.get("reserved_domains", []) if d}
-    for key in ("panel_domain", "mail_host"):
-        val = str(cfg.get(key, "")).strip().lower()
-        if val:
-            reserved.add(val)
     reserved.add("localhost")
     cfg["reserved_domains"] = sorted(reserved)
     return cfg
@@ -477,24 +473,8 @@ def write_nginx_vhosts(sites: list[dict]) -> None:
                 (NGINX_AVAIL / f"sp-{s['domain']}.conf").write_text(render_nginx_vhost(s))
 
 
-def sync_nginx_and_mox() -> None:
-    with db_connect() as conn:
-        rows = conn.execute(
-            "SELECT domain, type, root, proxy_url, enabled, created_at FROM sites ORDER BY domain"
-        ).fetchall()
-    sites = [dict(r) for r in rows]
-
-    write_nginx_vhosts(sites)
-
-    code, out, err = run_cmd(["nginx", "-t"])
-    if code != 0:
-        raise RuntimeError(f"Nginx config test failed: {err or out}")
-    service_action(NGINX_SERVICE, "reload")
-
-    if not DOMAINS_CONF.exists():
-        return
-
-    conf_text = DOMAINS_CONF.read_text()
+def update_mox_webhandlers(conf_text: str, sites: list[dict], nginx_port: int | None = None) -> str:
+    port = NGINX_INTERNAL_PORT if nginx_port is None else nginx_port
     pattern = re.compile(
         rf"\n?{re.escape(START_MARKER)}.*?{re.escape(END_MARKER)}\n?", re.DOTALL
     )
@@ -512,22 +492,56 @@ def sync_nginx_and_mox() -> None:
                 "\t\tPathRegexp: ^/",
                 "\t\tCompress: true",
                 "\t\tWebForward:",
-                f"\t\t\tURL: http://127.0.0.1:{NGINX_INTERNAL_PORT}",
+                f"\t\t\tURL: http://127.0.0.1:{port}",
             ])
         block_lines.append(END_MARKER)
 
-    if "WebHandlers:" in cleaned:
-        idx = cleaned.index("WebHandlers:") + len("WebHandlers:")
-        nl = cleaned.find("\n", idx)
-        if nl == -1:
-            new_conf = cleaned + ("\n" + "\n".join(block_lines) if active_sites else "") + "\n"
-        elif active_sites:
-            rest = cleaned[nl + 1:]
-            new_conf = cleaned[:nl] + "\n" + "\n".join(block_lines) + ("\n" + rest if rest else "") + "\n"
+    lines = cleaned.splitlines()
+    wh_idx = next((i for i, ln in enumerate(lines) if ln.rstrip() == "WebHandlers:"), None)
+    if wh_idx is not None:
+        # Insert at the END of WebHandlers: (before the next top-level key or EOF)
+        # so core /panel/, /admin/, and /webmail/ handlers match before any site's ^/ rule.
+        insert_at = wh_idx + 1
+        for i in range(wh_idx + 1, len(lines)):
+            ln = lines[i]
+            if not ln.strip():
+                continue
+            if ln.startswith(("\t", " ")):
+                insert_at = i + 1
+                continue
+            if ln.lstrip().startswith("#"):
+                if ln.strip() == "# <<< SHIVPANEL_CORE_END":
+                    insert_at = i + 1
+                continue
+            break
+        if active_sites:
+            new_lines = lines[:insert_at] + block_lines + lines[insert_at:]
         else:
-            new_conf = cleaned + "\n"
-    else:
-        new_conf = cleaned + "\nWebHandlers:\n" + ("\n".join(block_lines) + "\n" if active_sites else "")
+            new_lines = lines
+        return "\n".join(new_lines) + "\n"
+    if active_sites:
+        return cleaned + "\nWebHandlers:\n" + "\n".join(block_lines) + "\n"
+    return cleaned + "\nWebHandlers:\n"
+
+
+def sync_nginx_and_mox() -> None:
+    with db_connect() as conn:
+        rows = conn.execute(
+            "SELECT domain, type, root, proxy_url, enabled, created_at FROM sites ORDER BY domain"
+        ).fetchall()
+    sites = [dict(r) for r in rows]
+
+    write_nginx_vhosts(sites)
+
+    code, out, err = run_cmd(["nginx", "-t"])
+    if code != 0:
+        raise RuntimeError(f"Nginx config test failed: {err or out}")
+    service_action(NGINX_SERVICE, "reload")
+
+    if not DOMAINS_CONF.exists():
+        return
+
+    new_conf = update_mox_webhandlers(DOMAINS_CONF.read_text(), sites, NGINX_INTERNAL_PORT)
 
     backup = DOMAINS_CONF.with_suffix(".conf.spbak")
     shutil.copy2(DOMAINS_CONF, backup)

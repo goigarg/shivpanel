@@ -624,14 +624,6 @@ block = f"""{start}
 \t\t\tBasePath: /webmail/
 \t\t\tService: webmail
 \t-
-\t\tLogName: sp-core-panel-root
-\t\tDomain: {panel_domain}
-\t\tPathRegexp: ^/$
-\t\tWebRedirect:
-\t\t\tOrigPathRegexp: ^/$
-\t\t\tReplacePath: /panel/
-\t\t\tStatusCode: 302
-\t-
 \t\tLogName: sp-core-panel-redir
 \t\tDomain: {panel_domain}
 \t\tPathRegexp: ^/panel$
@@ -736,7 +728,7 @@ cfg = {
     "php_version": sys.argv[20],
     "php_fpm_service": sys.argv[21],
     "php_fpm_sock": sys.argv[22],
-    "reserved_domains": [sys.argv[3], sys.argv[4], "localhost"],
+    "reserved_domains": ["localhost"],
 }
 out.write_text(json.dumps(cfg, indent=2) + "\n")
 PY
@@ -794,7 +786,7 @@ SUMMARY="${PANEL_DIR}/install-summary.txt"
   echo " ${PANEL_NAME} Installation Summary"
   echo "=========================================="
   echo "OS:              ${OS_PRETTY} (${DISTRO_FAMILY}, ${INIT_SYSTEM})"
-  echo "Panel URL:       https://${PANEL_DOMAIN}/"
+  echo "Panel URL:       https://${PANEL_DOMAIN}/panel/"
   echo "Mox Admin URL:   https://${MAIL_HOST}/admin/"
   echo "Webmail URL:     https://${MAIL_HOST}/webmail/"
   echo "Server IP:       ${SERVER_IP}"

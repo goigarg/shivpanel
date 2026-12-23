@@ -79,7 +79,7 @@ Nginx PHP vhosts use portable inline FastCGI directives (`fastcgi_split_path_inf
 
 When you add, toggle, or remove a website in ShivPanel, `panel/app.py` manages a second marked block:
 
-- `# >>> SHIVPANEL_SITES_START` … `# <<< SHIVPANEL_SITES_END` — forwards each active website domain to `http://127.0.0.1:<nginx_port>`.
+- `# >>> SHIVPANEL_SITES_START` … `# <<< SHIVPANEL_SITES_END` — inserted at the **end** of `WebHandlers:` (before the next top-level key or EOF), forwarding each active website domain to `http://127.0.0.1:<nginx_port>`. Because Mox matches `WebHandlers` top-to-bottom, core `/panel/`, `/admin/`, and `/webmail/` routes always match before any website's `^/` rule, enabling single-domain setups.
 
 Before applying changes, ShivPanel backs up `domains.conf`, runs `nginx -t` and `mox config test`, rolls back if validation fails, and triggers a delayed `systemctl restart mox.service` so the current HTTP response completes cleanly.
 

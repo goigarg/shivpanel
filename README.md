@@ -30,7 +30,7 @@ Traditional hosting panels bundle Apache, MariaDB/MySQL, Postfix, Dovecot, SpamA
 | **Nginx (`nginx-light`)** | Internal static, PHP, and reverse-proxy web server | `127.0.0.1:8088` |
 | **PHP-FPM** | Auto-detected OS PHP version, `pm = ondemand`, with `sqlite3`, `curl`, `mbstring`, `xml`, `zip`, `gd`, `intl` | `/run/php/php<ver>-fpm.sock` |
 | **SQLite 3** | WAL-mode databases (`www-data` writable) | `/srv/databases/` |
-| **ShivPanel** | Web UI + REST API for mail, websites, file editor/uploads, and SQLite | `127.0.0.1:8090` (via `https://<panel_domain>/panel/`) |
+| **ShivPanel** | Web UI + REST API for mail, websites, file editor/uploads, and SQLite | `127.0.0.1:8090` (only at `https://<panel_domain>/panel/`) |
 | **Unbound** *(optional, on by default)* | Local DNSSEC-verifying resolver recommended by Mox | `127.0.0.1:53` |
 
 ## Requirements
@@ -124,6 +124,8 @@ All flags can also be set via `config.env` (see [config.example.env](config.exam
 Additional path and port overrides in `config.env`: `PANEL_NAME`, `NGINX_PORT` (`8088`), `PANEL_PORT` (`8090`), `MOX_DIR` (`/home/mox`), `DB_DIR` (`/srv/databases`), `WEB_ROOT` (`/var/www`), and `PANEL_DIR` (`/opt/shivpanel`).
 
 > Re-running `install.sh` is idempotent: it preserves existing Mox configs, custom themes, panel password/API key, websites, and SQLite databases.
+>
+> **Single-domain friendly:** ShivPanel is only mounted at `/panel/` and never hijacks or redirects `/`. If you only have one domain, you can host your normal website at `https://yourdomain.com/` alongside `https://yourdomain.com/panel/`, `https://yourdomain.com/admin/`, and `https://yourdomain.com/webmail/`.
 
 ## Repository Structure
 
