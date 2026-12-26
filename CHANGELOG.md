@@ -4,6 +4,19 @@ All notable changes to ShivPanel are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-26
+
+### Added
+- **Cron Jobs manager** (`panel/app.py`, `panel/index.html`, `docker/entrypoint.sh`): SQLite-backed schedule/command manager synced to root's `crontab` inside a managed `SHIVPANEL_CRON` block, with presets, **Run Now** output modal, edit/toggle/delete, `crond` supervision in Alpine Docker, and `/api/cron` REST endpoints.
+- **Let's Encrypt SSL management for websites**: per-website SSL status pill + modal showing certificate issuer, SANs, expiry/days left, DNS readiness check (`A`/`AAAA` vs server IP), Mox ACME config, and on-demand **Check / Issue Certificate** (`GET /api/sites/{domain}/ssl`, `POST /api/sites/{domain}/ssl/check`).
+- Bottom-right version badge (`v1.2.2`) exposed via `/api/config` and the HTTP `Server` header.
+
+### Fixed
+- Docker container memory reporting now reads cgroup v2/v1 instead of the host VM's `/proc/meminfo` (accurate ~55 MiB idle RAM inside containers).
+- Auto-detect `mail_host` from Mox's `domains.conf`/`mox.conf` when `config.json` omits it or says `localhost`, and use `moxUrl()` so **Mox Admin** and **Webmail** links never fall back to broken `https://localhost/...`.
+- Auto-detect public `server_ip` from Mox's `WebserverHTTPS` listener or cached `https://api.ipify.org` lookup instead of `127.0.0.1` for DNS checks and the Websites tab hint.
+- Fixed Alpine `nginx` `/proc` status detection (`nginx: master process nginx`) and switched `Dockerfile` to copy static `/bin/mox` from `r.xmox.nl/mox:latest` (replacing hanging `beta.gobuilds.org`).
+
 ## [Unreleased]
 
 ### Added

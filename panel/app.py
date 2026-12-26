@@ -29,7 +29,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 BASE_DIR = Path(os.environ.get("SHIVPANEL_BASE_DIR", "/opt/shivpanel"))
 CONFIG_FILE = BASE_DIR / "config.json"
 DATA_DIR = BASE_DIR / "data"

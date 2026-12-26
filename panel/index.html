@@ -112,8 +112,8 @@ pre.box { background: var(--surface-2); border: 1px solid var(--border); border-
     <button class="nav-btn" data-tab="cron" onclick="switchTab('cron')">Cron Jobs</button>
     <button class="nav-btn" data-tab="api" onclick="switchTab('api')">API & Settings</button>
     <div class="aside-footer">
-      <a class="ext-link" id="linkAdmin" href="#" target="_blank">↗ Mox Admin</a>
-      <a class="ext-link" id="linkWebmail" href="#" target="_blank">↗ Webmail</a>
+      <a class="ext-link" id="linkAdmin" href="/admin/" target="_blank">↗ Mox Admin</a>
+      <a class="ext-link" id="linkWebmail" href="/webmail/" target="_blank">↗ Webmail</a>
       <button class="nav-btn" onclick="doLogout()" style="color:var(--err)">Sign Out</button>
     </div>
   </aside>
@@ -155,13 +155,6 @@ const api = async (path, opts = {}) => {
 };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function moxUrl(subpath) {
-  const isLocal = h => !h || h === 'localhost' || h === '127.0.0.1';
-  if (!isLocal(CFG.mail_host)) return `https://${CFG.mail_host}${subpath}`;
-  if (!isLocal(CFG.panel_domain)) return `https://${CFG.panel_domain}${subpath}`;
-  if (!isLocal(location.hostname)) return `${location.origin}${subpath}`;
-  return subpath;
-}
 const fmtBytes = b => {
   if (!b) return '0 B';
   const u = ['B','KB','MB','GB','TB'];
@@ -255,8 +248,8 @@ async function renderMail() {
       <div class="page-head">
         <h2>Mail (Mox)</h2>
         <div class="btn-row">
-          <a class="btn sm" href="${esc(moxUrl('/admin/'))}" target="_blank">↗ Mox Admin</a>
-          <a class="btn sm" href="${esc(moxUrl('/webmail/'))}" target="_blank">↗ Webmail</a>
+          <a class="btn sm" href="/admin/" target="_blank">↗ Mox Admin</a>
+          <a class="btn sm" href="/webmail/" target="_blank">↗ Webmail</a>
           <button class="btn sm" onclick="renderMail()">Refresh</button>
         </div>
       </div>
@@ -810,8 +803,8 @@ async function changePanelPw(e) {
     document.title = CFG.panel_name;
     document.getElementById('loginBrand').textContent = CFG.panel_name;
     document.getElementById('sideBrand').textContent = CFG.panel_name;
-    document.getElementById('linkAdmin').href = moxUrl('/admin/');
-    document.getElementById('linkWebmail').href = moxUrl('/webmail/');
+    document.getElementById('linkAdmin').href = '/admin/';
+    document.getElementById('linkWebmail').href = '/webmail/';
     document.getElementById('versionBadge').textContent = CFG.version ? 'v' + CFG.version : '';
   } catch {}
   api('/api/me').then(r => r.authenticated ? showApp() : showLogin()).catch(() => showLogin());
