@@ -41,3 +41,36 @@ jobs:
 
       - name: Build Alpine Linux lite Docker image
         run: docker build -t shivpanel:lite-alpine .
+
+      - name: Smoke-test Alpine Linux lite container
+        run: |
+          set -euo pipefail
+          docker run -d --name shivpanel-ci-smoke \
+            -e MAIL_DOMAIN=example.com \
+            -e PANEL_DOMAIN=example.com \
+            -e SKIP_MOX_DIAL=yes \
+            shivpanel:lite-alpine
+          trap 'docker rm -f shivpanel-ci-smoke >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 30); do
+            if docker exec shivpanel-ci-smoke curl -fsS http://127.0.0.1:8090/api/config >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          if ! docker exec shivpanel-ci-smoke curl -fsS http://127.0.0.1:8090/api/config; then
+            echo "::error::/api/config did not respond in time"
+            docker logs shivpanel-ci-smoke || true
+            exit 1
+          fi
+          echo ""
+
+          docker exec shivpanel-ci-smoke python3 -c '
+          import sys
+          sys.path.insert(0, "/opt/shivpanel")
+          import app
+          states = {s: app.service_state(s) for s in ("mox", "nginx", "php-fpm83")}
+          print("service states:", states)
+          assert all(v == "active" for v in states.values()), f"inactive service: {states}"
+          '
