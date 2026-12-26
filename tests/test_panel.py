@@ -422,6 +422,53 @@ class ShivPanelTests(unittest.TestCase):
         self.assertEqual(sup[0]["address"], "bounce@example.org")
         self.assertEqual(sup[0]["reason"], "hard bounce")
 
+    def test_mox_ctl_imap4_preserves_coalesced_preauth_greeting(self) -> None:
+        import socket
+        import threading
+
+        for packet in (
+            b"ok\n* PREAUTH [CAPABILITY IMAP4rev1] mock mox\r\n",
+            b"ctlv0\nok\n* PREAUTH [CAPABILITY IMAP4rev1] mock mox\r\n",
+        ):
+            sock_path = self.base / ("ctl-v18.sock" if b"ctlv0" in packet else "ctl-v17.sock")
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.listen(1)
+            received: list[bytes] = []
+
+            def serve(srv_sock=srv, pkt=packet, rec=received) -> None:
+                conn, _ = srv_sock.accept()
+                with conn:
+                    rec.append(conn.recv(1024))
+                    # Reproduce Mox's exact bug condition: banner/ok and `* PREAUTH` in one packet.
+                    conn.sendall(pkt)
+                    while True:
+                        cmd = conn.recv(1024)
+                        if not cmd:
+                            break
+                        tag = cmd.split(b" ", 1)[0]
+                        if b"CAPABILITY" in cmd:
+                            conn.sendall(b"* CAPABILITY IMAP4rev1\r\n" + tag + b" OK CAPABILITY done\r\n")
+                        elif b"LIST" in cmd:
+                            conn.sendall(b'* LIST () "/" Inbox\r\n' + tag + b" OK LIST done\r\n")
+                        elif b"LOGOUT" in cmd:
+                            conn.sendall(b"* BYE\r\n" + tag + b" OK LOGOUT done\r\n")
+                            break
+                srv_sock.close()
+
+            t = threading.Thread(target=serve, daemon=True)
+            t.start()
+            imap = self.app._MoxCtlIMAP4(sock_path, "all@example.test", timeout=5.0)
+            try:
+                self.assertEqual(imap.state, "AUTH")
+                typ, data = imap.list()
+                self.assertEqual(typ, "OK")
+                self.assertIn(b"Inbox", data[0])
+                imap.logout()
+            finally:
+                t.join(timeout=3.0)
+            self.assertEqual(received[0], b"imapserve\nall@example.test\n")
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

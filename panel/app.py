@@ -41,7 +41,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 BASE_DIR = Path(os.environ.get("SHIVPANEL_BASE_DIR", "/opt/shivpanel"))
 CONFIG_FILE = BASE_DIR / "config.json"
 DATA_DIR = BASE_DIR / "data"
@@ -1255,23 +1255,77 @@ def _parse_imap_flags(meta: bytes) -> list[str]:
     return [f.decode("utf-8", errors="ignore") for f in m.group(1).split() if f]
 
 
+def find_mox_ctl_socket() -> Path:
+    for candidate in (MOX_DIR / "data" / "ctl", MOX_DIR / "config" / "ctl"):
+        if candidate.exists():
+            return candidate
+    raise RuntimeError(f"Mox control socket not found under {MOX_DIR}/data/ctl")
+
+
+class _MoxCtlIMAP4(imaplib.IMAP4):
+    """Direct Unix-socket IMAP4 client for Mox's data/ctl `imapserve` protocol.
+
+    Avoids `mox admin imapserve`'s 4 KB bufio bug that discards the buffered
+    `* PREAUTH ...` greeting when `ok\\n` and the greeting arrive together.
+    """
+
+    def __init__(self, ctl_path: Path, address: str, timeout: float = 30.0) -> None:
+        self._ctl_path = str(ctl_path)
+        self._preauth_address = address
+        super().__init__(host="", port=0, timeout=timeout)
+
+    def open(self, host: str = "", port: int = 0, timeout: float | None = None) -> None:
+        self.host = self._ctl_path
+        self.port = 0
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(timeout if timeout is not None else 30.0)
+        try:
+            sock.connect(self._ctl_path)
+            sock.sendall(f"imapserve\n{self._preauth_address}\n".encode("utf-8"))
+            # Read exactly up to the first '\n' one byte at a time so any
+            # coalesced `* PREAUTH ...` bytes stay unread in the kernel buffer.
+            def _readline_exact() -> str:
+                buf = bytearray()
+                while True:
+                    ch = sock.recv(1)
+                    if not ch:
+                        raise RuntimeError("Mox control socket closed before replying.")
+                    if ch == b"\n":
+                        return buf.decode("utf-8", errors="replace").strip()
+                    if len(buf) > 4096:
+                        raise RuntimeError("Unexpected response from Mox control socket.")
+                    buf.extend(ch)
+
+            reply = _readline_exact()
+            # Mox v0.0.18+ sends a `ctlv0\n` protocol banner before `ok\n`.
+            if reply == "ctlv0":
+                reply = _readline_exact()
+            if reply != "ok":
+                raise RuntimeError(f"Mox imapserve error: {reply or 'empty response'}")
+            self.sock = sock
+            self.file = sock.makefile("rb")
+        except Exception:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            raise
+
+
 @contextmanager
-def open_mox_imap(address: str):
-    if not MOX_BIN.exists():
-        raise RuntimeError(f"Mox binary not found at {MOX_BIN}")
-    ensure_mox_ctl_link()
-    cmd = (
-        f"{shlex.quote(str(MOX_BIN))} -config {shlex.quote(str(MOX_DIR / 'config' / 'mox.conf'))} "
-        f"admin imapserve {shlex.quote(address)}"
-    )
-    conn = imaplib.IMAP4_stream(cmd)
+def open_mox_imap(address: str, timeout: float = 30.0):
+    ctl_path = find_mox_ctl_socket()
+    conn = _MoxCtlIMAP4(ctl_path, address, timeout=timeout)
     try:
         yield conn
     finally:
         try:
             conn.logout()
         except Exception:
-            pass
+            try:
+                conn.shutdown()
+            except Exception:
+                pass
 
 
 def webmail_list_folders(address: str) -> list[dict]:

@@ -4,6 +4,11 @@ All notable changes to ShivPanel are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-12-27
+
+### Fixed
+- **Webmail hang / stuck `imapserve` processes**: replaced `imaplib.IMAP4_stream` + `mox admin imapserve` with a direct Unix-socket `_MoxCtlIMAP4` client talking to `/home/mox/data/ctl`. Reads `ok\n` one byte at a time so coalesced `* PREAUTH ...` greetings are never discarded (eliminating the ~20-30% hang rate and per-request subprocess overhead). Adds a 30s socket timeout and an `AF_UNIX` regression test reproducing the coalesced packet.
+
 ## [1.2.2] - 2026-12-26
 
 ### Added
