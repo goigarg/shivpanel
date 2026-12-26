@@ -62,6 +62,25 @@ Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, 
 
 ---
 
+## Native Webmail (Mox IMAP PREAUTH)
+
+Reads, searches, drafts, flags, moves, deletes, and attachment downloads run through `mox admin imapserve <address>` via Python stdlib `imaplib.IMAP4_stream` (no passwords stored on disk). Sending uses SMTPS (`465`) with fallback to Mox `WebAPIHTTP` using the mailbox password supplied per session (never stored).
+
+| Method | Path | Body / Query | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/webmail/accounts` | — | List Mox mailbox addresses available in Webmail |
+| `GET` | `/api/webmail/folders` | `?address=...` | List mailboxes with total & unread counts |
+| `GET` | `/api/webmail/messages` | `?address=&folder=Inbox&limit=30&offset=0&search=` | List paginated headers (newest first) |
+| `GET` | `/api/webmail/message` | `?address=&folder=&uid=` | Fetch parsed message (`text_body`, `html_body`, `attachments`) & mark `\Seen` |
+| `GET` | `/api/webmail/attachment` | `?address=&folder=&uid=&idx=0` | Download an attachment |
+| `POST` | `/api/webmail/flags` | `{"address", "folder", "uid", "flag", "value"}` | Toggle `\Seen`, `\Flagged`, or `\Answered` |
+| `POST` | `/api/webmail/move` | `{"address", "folder", "uid", "dest"}` | Move message to another mailbox |
+| `POST` | `/api/webmail/delete` | `{"address", "folder", "uid"}` | Move to Trash (or permanently delete if already in Trash) |
+| `POST` | `/api/webmail/draft` | `{"address", "to", "cc", "subject", "body"}` | Append a draft to `Drafts` |
+| `POST` | `/api/webmail/send` | `{"address", "password", "to", "cc", "subject", "body", ...}` | Send email and append copy to `Sent` |
+
+---
+
 ## Websites & File Manager
 
 Only `localhost` is reserved by default (so single-domain setups can host a website at `/` on the same domain used for `/panel/`, `/admin/`, and `/webmail/`). Any additional domains listed in `config.json`'s `reserved_domains` are also blocked.
@@ -80,6 +99,13 @@ Only `localhost` is reserved by default (so single-domain setups can host a webs
 | `DELETE` | `/api/sites/{domain}/file` | `?path=public/old.php` | Delete a file or subdirectory (root and `public/` protected) |
 | `POST` | `/api/sites/{domain}/mkdir` | `{"path": "public/assets"}` | Create a directory |
 | `POST` | `/api/sites/{domain}/upload` | `{"path": "public/logo.png", "data_b64": "..."}` | Upload a base64-encoded file (max 10 MB) |
+| `GET` | `/api/sites/{domain}/download` | `?path=public/logo.png&inline=0\|1` | Download a file (or preview inline, max 50 MB) |
+| `POST` | `/api/sites/{domain}/rename` | `{"from": "public/a.php", "to": "public/b.php"}` | Rename or move a file or folder |
+| `POST` | `/api/sites/{domain}/copy` | `{"from": "public/a.php", "to": "public/a-copy.php"}` | Copy a file or folder |
+| `POST` | `/api/sites/{domain}/chmod` | `{"path": "public/script.sh", "mode": "755"}` | Set octal file/folder permissions |
+| `POST` | `/api/sites/{domain}/unzip` | `{"path": "public/site.zip"}` | Safely extract a `.zip` archive (Zip-Slip & 50 MB guarded) |
+| `POST` | `/api/sites/{domain}/zip` | `{"dir": "public", "name": "backup.zip", "paths": [...]}` | Create a `.zip` archive from selected items |
+| `POST` | `/api/sites/{domain}/delete-batch` | `{"paths": [...]}` | Delete multiple selected files/folders |
 
 ---
 
@@ -92,7 +118,17 @@ Database names must match `^[a-z0-9][a-z0-9_-]{0,48}$` and are stored at `<db_di
 | `GET` | `/api/dbs` | — | List databases with table count, size, and modified time |
 | `POST` | `/api/dbs` | `{"name": "myapp"}` | Create a new WAL-mode SQLite database |
 | `GET` | `/api/dbs/{name}/tables` | — | List tables, `CREATE TABLE` SQL, and row counts |
+| `POST` | `/api/dbs/{name}/tables` | `{"name", "columns": [...]}` | Create a table visually |
+| `GET` | `/api/dbs/{name}/table/{table}/schema` | — | Inspect columns, indexes, row count, and DDL |
+| `GET` | `/api/dbs/{name}/table/{table}/rows` | `?limit=&offset=&search=&sort=&dir=` | Browse paginated, searchable, sortable rows (with `rowid`) |
+| `POST` | `/api/dbs/{name}/table/{table}/rows` | `{"values": {...}}` | Insert a row (parameterized) |
+| `PUT` | `/api/dbs/{name}/table/{table}/rows` | `{"rowid": 1, "values": {...}}` | Update a row by `rowid` |
+| `DELETE` | `/api/dbs/{name}/table/{table}/rows` | `{"rowid": 1}` | Delete a row by `rowid` |
+| `POST` | `/api/dbs/{name}/table/{table}/column` | `{"name", "type", "default", "notnull"}` | Add a column via `ALTER TABLE` |
+| `DELETE` | `/api/dbs/{name}/table/{table}` | — | Drop a table |
 | `POST` | `/api/dbs/{name}/query` | `{"sql": "SELECT ..."}` | Execute SQL (returns up to 500 rows; BLOBs shown as `<BLOB NB>`) |
+| `GET` | `/api/dbs/{name}/export` | — | Export full SQL dump (`.sql` via `iterdump()`) |
+| `POST` | `/api/dbs/{name}/import` | `{"sql": "..."}` | Run an uploaded `.sql` script (max 5 MB) |
 | `GET` | `/api/dbs/{name}/download` | — | Download the `.db` file as an attachment |
 | `DELETE` | `/api/dbs/{name}` | — | Delete `.db`, `-wal`, and `-shm` files |
 

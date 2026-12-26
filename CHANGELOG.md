@@ -9,9 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Cron Jobs manager** (`panel/app.py`, `panel/index.html`, `docker/entrypoint.sh`): SQLite-backed schedule/command manager synced to root's `crontab` inside a managed `SHIVPANEL_CRON` block, with presets, **Run Now** output modal, edit/toggle/delete, `crond` supervision in Alpine Docker, and `/api/cron` REST endpoints.
 - **Let's Encrypt SSL management for websites**: per-website SSL status pill + modal showing certificate issuer, SANs, expiry/days left, DNS readiness check (`A`/`AAAA` vs server IP), Mox ACME config, and on-demand **Check / Issue Certificate** (`GET /api/sites/{domain}/ssl`, `POST /api/sites/{domain}/ssl/check`).
+- **Full-page File Manager** inside **Websites**: breadcrumbs, drag-and-drop multi-file upload, search/filter, bulk select (zip/delete), rename, copy, download, inline image preview, Zip-Slip/bomb-guarded extract, octal `chmod`, and improved code editor (Tab indent, Ctrl/Cmd+S, line/byte counter).
+- **Lightweight SQLite Editor** (phpMyAdmin-style) inside **SQLite DBs**: tables sidebar with visual `+ Table` builder, Browse (search, sort, paginate, insert/edit/delete rows by `rowid`, `NULL` & `BLOB` handling), Structure (columns, indexes, Add Column, Drop Table), SQL runner (`Ctrl/Cmd+Enter`), Export `.sql`, and Import `.sql`.
+- **Native Webmail tab** powered by Mox `admin imapserve` (`imaplib.IMAP4_stream` PREAUTH, zero passwords on disk) + SMTPS/WebAPI sending: mailbox switcher, folders with unread counts, search, pagination, sandboxed HTML/text reader, attachments download, star/unread/archive/junk/trash, drafts, reply/forward, and compose.
 - Bottom-right version badge (`v1.2.2`) exposed via `/api/config` and the HTTP `Server` header.
 
 ### Fixed
+- Mount `/admin/` and `/webmail/` on both `MAIL_HOST` and `PANEL_DOMAIN` in `install.sh` and `docker/entrypoint.sh` (without duplicates on single-domain setups), and use relative `/admin/` and `/webmail/` links in the UI.
 - Docker container memory reporting now reads cgroup v2/v1 instead of the host VM's `/proc/meminfo` (accurate ~55 MiB idle RAM inside containers).
 - Auto-detect `mail_host` from Mox's `domains.conf`/`mox.conf` when `config.json` omits it or says `localhost`, and use `moxUrl()` so **Mox Admin** and **Webmail** links never fall back to broken `https://localhost/...`.
 - Auto-detect public `server_ip` from Mox's `WebserverHTTPS` listener or cached `https://api.ipify.org` lookup instead of `127.0.0.1` for DNS checks and the Websites tab hint.

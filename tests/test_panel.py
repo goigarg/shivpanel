@@ -283,6 +283,120 @@ class ShivPanelTests(unittest.TestCase):
         app = _load_app(self.base, {"server_ip": "127.0.0.1"})
         self.assertEqual(app.resolve_server_ip(), "1.1.1.1")
 
+    def test_safe_unzip_and_chmod_validation(self) -> None:
+        import zipfile
+        self.assertEqual(self.app.validate_chmod_mode("644"), 0o644)
+        self.assertEqual(self.app.validate_chmod_mode("0755"), 0o755)
+        for bad in ("", "999", "rwx", "77777", "64"):
+            with self.assertRaises(ValueError):
+                self.app.validate_chmod_mode(bad)
+
+        base = self.base / "www" / "zip.example.test"
+        pub = base / "public"
+        pub.mkdir(parents=True)
+
+        good_zip = pub / "ok.zip"
+        with zipfile.ZipFile(good_zip, "w") as zf:
+            zf.writestr("hello.txt", "world")
+            zf.writestr("sub/index.html", "<h1>ok</h1>")
+        count = self.app.safe_unzip(good_zip, pub, base)
+        self.assertEqual(count, 2)
+        self.assertEqual((pub / "hello.txt").read_text(), "world")
+        self.assertTrue((pub / "sub" / "index.html").exists())
+
+        evil_zip = pub / "evil.zip"
+        with zipfile.ZipFile(evil_zip, "w") as zf:
+            zf.writestr("../../escape.txt", "pwn")
+        with self.assertRaises(ValueError):
+            self.app.safe_unzip(evil_zip, pub, base)
+
+    def test_sqlite_editor_ddl_and_helpers(self) -> None:
+        self.assertEqual(self.app.quote_ident('a"b'), '"a""b"')
+        self.assertEqual(self.app.validate_sql_ident("users_1"), "users_1")
+        for bad in ("", "1bad", "a-b", "a b", "x;DROP"):
+            with self.assertRaises(ValueError):
+                self.app.validate_sql_ident(bad)
+
+        ddl = self.app.sqlite_create_table_sql("users", [
+            {"name": "id", "type": "INTEGER", "pk": True, "autoincrement": True},
+            {"name": "email", "type": "TEXT", "notnull": True},
+            {"name": "role", "type": "TEXT", "default": "user"},
+        ])
+        self.assertIn('CREATE TABLE "users"', ddl)
+        self.assertIn('"id" INTEGER PRIMARY KEY AUTOINCREMENT', ddl)
+        self.assertIn('"email" TEXT NOT NULL', ddl)
+        self.assertIn('"role" TEXT DEFAULT \'user\'', ddl)
+
+        import sqlite3
+        dbp = self.base / "dbs" / "edtest.db"
+        with sqlite3.connect(dbp) as c:
+            c.execute(ddl)
+            c.execute('INSERT INTO "users" ("email") VALUES (?)', ("a@example.test",))
+            cols = self.app.sqlite_table_columns(c, "users")
+            self.assertEqual([col["name"] for col in cols], ["id", "email", "role"])
+            self.assertTrue(self.app.sqlite_table_exists(c, "users"))
+            dump = "\n".join(c.iterdump())
+            self.assertIn("a@example.test", dump)
+
+    def test_webmail_parsing_and_attachment(self) -> None:
+        msg = self.app.email.message.EmailMessage()
+        msg["From"] = "Alice <alice@example.test>"
+        msg["To"] = "bob@example.test"
+        msg["Subject"] = "Hello =?UTF-8?Q?ShivPanel?="
+        msg["Date"] = "Sat, 26 Dec 2026 21:00:00 +0000"
+        msg.set_content("Plain text body")
+        msg.add_alternative("<p>HTML <b>body</b></p>", subtype="html")
+        msg.add_attachment(b"file-data", maintype="text", subtype="plain", filename="note.txt")
+        raw = msg.as_bytes()
+
+        parsed = self.app.parse_email_message(raw, uid="42", flags=["\\Seen"])
+        self.assertEqual(parsed["uid"], "42")
+        self.assertEqual(parsed["subject"], "Hello ShivPanel")
+        self.assertIn("Plain text body", parsed["text_body"])
+        self.assertIn("<b>body</b>", parsed["html_body"])
+        self.assertEqual(len(parsed["attachments"]), 1)
+        self.assertEqual(parsed["attachments"][0]["filename"], "note.txt")
+
+        fname, ctype, payload = self.app.extract_email_attachment(raw, 0)
+        self.assertEqual(fname, "note.txt")
+        self.assertEqual(payload, b"file-data")
+
+        self.assertEqual(
+            self.app._parse_imap_list_line(b'(\\Sent) "/" Sent'),
+            (["\\Sent"], "Sent"),
+        )
+        self.assertEqual(
+            self.app._parse_imap_list_line(b'() "/" "My Folder"'),
+            ([], "My Folder"),
+        )
+
+    def test_parse_mox_dns_records_and_summary(self) -> None:
+        raw = (
+            "$TTL 300\n"
+            ";; _25._tcp.mail.example.com. TLSA 3 1 1 abc123\n"
+            "example.com. MX 10 mail.example.com.\n"
+            "2026a._domainkey.example.com. TXT (\n"
+            '\t"v=DKIM1;h=sha256;p=AAA"\n'
+            '\t"BBB"\n'
+            ")\n"
+            'example.com. TXT "v=spf1 ip4:1.1.1.1 mx ~all"\n'
+            "autoconfig.example.com. CNAME mail.example.com.\n"
+        )
+        recs = self.app.parse_mox_dns_records(raw, "example.com")
+        by_type = {(r["type"], r["host"]): r for r in recs}
+        self.assertEqual(by_type[("MX", "@")]["priority"], "10")
+        self.assertEqual(by_type[("MX", "@")]["value"], "mail.example.com")
+        self.assertFalse(by_type[("MX", "@")]["optional"])
+        # Multi-line DKIM merged into a single string with no quotes/parens
+        self.assertEqual(by_type[("TXT", "2026a._domainkey")]["value"], "v=DKIM1;h=sha256;p=AAABBB")
+        self.assertTrue(by_type[("TLSA", "_25._tcp.mail")]["optional"])
+        self.assertTrue(by_type[("CNAME", "autoconfig")]["optional"])
+
+        summary = self.app.parse_mox_dnscheck_summary("WARNING: no dnssec\nERROR: mx record mismatch\n")
+        self.assertEqual(summary["status"], "error")
+        self.assertEqual(len(summary["issues"]), 1)
+        self.assertEqual(len(summary["warnings"]), 1)
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

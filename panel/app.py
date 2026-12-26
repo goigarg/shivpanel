@@ -6,24 +6,36 @@ Zero external dependencies (Python 3 stdlib only). Configured via /opt/shivpanel
 from __future__ import annotations
 
 import base64
+import email
+import email.header
+import email.message
+import email.policy
+import email.utils
 import hashlib
 import hmac
+import imaplib
 import ipaddress
 import json
+import mimetypes
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
+import smtplib
 import socket
 import sqlite3
 import ssl
+import stat
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -878,6 +890,139 @@ def check_domain_dns(domain: str) -> dict:
     }
 
 
+def _short_dns_host(fqdn: str, domain: str) -> str:
+    h = fqdn.strip().rstrip(".").lower()
+    d = domain.strip().rstrip(".").lower()
+    if h == d:
+        return "@"
+    suffix = "." + d
+    if h.endswith(suffix):
+        return h[:-len(suffix)]
+    return h
+
+
+def _dns_purpose(rtype: str, host: str, value: str) -> tuple[str, bool]:
+    """Return (plain-English description, is_optional)."""
+    v = value.lower()
+    if rtype == "MX":
+        return "Routes incoming mail to your server", False
+    if rtype == "TXT":
+        if v.startswith("v=spf1"):
+            return "Authorizes this server to send mail (SPF)", False
+        if v.startswith("v=dkim1"):
+            return "Cryptographic mail signing key (DKIM)", False
+        if v.startswith("v=dmarc1"):
+            return "Policy for failed SPF/DKIM (DMARC)", False
+        if v.startswith("v=stsv1"):
+            return "Enforces TLS for incoming mail (MTA-STS)", False
+        if v.startswith("v=tlsrptv1"):
+            return "TLS failure reporting (TLSRPT)", True
+    if rtype == "CNAME":
+        if host.startswith("mta-sts"):
+            return "MTA-STS policy host", False
+        if host.startswith("autoconfig"):
+            return "Thunderbird auto-setup", True
+    if rtype == "SRV":
+        if value.startswith("0 0 "):
+            return "Explicitly disables insecure/POP3 port", True
+        return "Auto-discovery for mail apps", True
+    if rtype == "TLSA":
+        return "DANE TLS pinning (requires DNSSEC)", True
+    if rtype == "CAA":
+        return "Restricts TLS issuance to Let's Encrypt", True
+    if rtype in ("A", "AAAA"):
+        return "Points hostname to server IP", False
+    return "", False
+
+
+def parse_mox_dns_records(raw_text: str, domain: str) -> list[dict]:
+    """Parse `mox config dnsrecords` BIND zone output into registrar-ready copy/paste records."""
+    records: list[dict] = []
+    lines = raw_text.splitlines()
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        i += 1
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("$TTL"):
+            continue
+        commented_optional = False
+        if stripped.startswith(";;"):
+            # Commented-out optional TLSA records
+            stripped = stripped.lstrip(";").strip()
+            commented_optional = True
+        elif stripped.startswith(";"):
+            continue
+
+        # Multi-line TXT ( ... ) block (e.g. DKIM)
+        if "(" in stripped and ")" not in stripped:
+            buf = [stripped]
+            while i < len(lines):
+                nxt = lines[i].strip()
+                i += 1
+                buf.append(nxt)
+                if ")" in nxt:
+                    break
+            joined = " ".join(buf)
+            m = re.match(r"^(\S+)\s+(?:IN\s+)?([A-Z]+)\s+\((.*)\)$", joined)
+            if not m:
+                continue
+            fqdn, rtype, body = m.group(1), m.group(2), m.group(3)
+            quoted = re.findall(r'"([^"]*)"', body)
+            val = "".join(quoted) if quoted else body.strip()
+        else:
+            m = re.match(r"^(\S+)\s+(?:IN\s+)?([A-Z]+)\s+(.+)$", stripped)
+            if not m:
+                continue
+            fqdn, rtype, body = m.group(1), m.group(2), m.group(3).strip()
+            if rtype == "TXT":
+                quoted = re.findall(r'"([^"]*)"', body)
+                val = "".join(quoted) if quoted else body.strip('"')
+            else:
+                val = body.rstrip(".") if rtype in ("CNAME", "MX", "SRV") and not body.endswith(" .") else body
+
+        host = _short_dns_host(fqdn, domain)
+        purpose, opt = _dns_purpose(rtype, host, val)
+        # Handle MX priority cleanly
+        priority = ""
+        if rtype == "MX":
+            pm = re.match(r"^(\d+)\s+(.+)$", val)
+            if pm:
+                priority = pm.group(1)
+                val = pm.group(2).rstrip(".")
+        records.append({
+            "type": rtype,
+            "host": host,
+            "fqdn": fqdn.rstrip("."),
+            "value": val,
+            "priority": priority,
+            "purpose": purpose,
+            "optional": commented_optional or opt,
+        })
+    return records
+
+
+def parse_mox_dnscheck_summary(raw_text: str) -> dict:
+    """Summarize `mox config dnscheck` output into easy-to-scan status items."""
+    issues: list[str] = []
+    warnings: list[str] = []
+    for line in raw_text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        low = s.lower()
+        if low.startswith("error") or "mismatch" in low or "does not match" in low or "not found" in low or "missing" in low or "nxdomain" in low or "fail" in low:
+            issues.append(s)
+        elif low.startswith("warn") or "not dnssec" in low:
+            warnings.append(s)
+    status = "ok" if not issues and not warnings else ("error" if issues else "warn")
+    return {
+        "status": status,
+        "issues": issues[:12],
+        "warnings": warnings[:8],
+    }
+
+
 def parse_mox_domains() -> list[dict]:
     domains: list[dict] = []
     if not DOMAINS_CONF.exists():
@@ -913,6 +1058,347 @@ def parse_mox_domains() -> list[dict]:
     if current:
         domains.append(current)
     return domains
+
+
+def _decode_mime_header(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        parts = email.header.decode_header(value)
+        out = []
+        for chunk, enc in parts:
+            if isinstance(chunk, bytes):
+                out.append(chunk.decode(enc or "utf-8", errors="replace"))
+            else:
+                out.append(chunk)
+        return "".join(out).strip()
+    except Exception:
+        return str(value).strip()
+
+
+def parse_email_message(raw_bytes: bytes, uid: str = "", flags: list[str] | None = None) -> dict:
+    """Parse raw RFC822 message bytes into clean JSON-safe text/HTML bodies and attachment metadata."""
+    msg = email.message_from_bytes(raw_bytes, policy=email.policy.default)
+    text_parts: list[str] = []
+    html_parts: list[str] = []
+    attachments: list[dict] = []
+    att_idx = 0
+
+    def walk_part(part: email.message.Message) -> None:
+        nonlocal att_idx
+        if part.is_multipart():
+            for sub in part.iter_parts():
+                walk_part(sub)
+            return
+        disp = (part.get_content_disposition() or "").lower()
+        filename = part.get_filename()
+        ctype = (part.get_content_type() or "application/octet-stream").lower()
+        payload = part.get_payload(decode=True) or b""
+        if disp == "attachment" or filename:
+            attachments.append({
+                "index": att_idx,
+                "filename": _decode_mime_header(filename) or f"attachment-{att_idx + 1}",
+                "content_type": ctype,
+                "size": len(payload),
+            })
+            att_idx += 1
+        elif ctype == "text/plain":
+            charset = part.get_content_charset() or "utf-8"
+            text_parts.append(payload.decode(charset, errors="replace"))
+        elif ctype == "text/html":
+            charset = part.get_content_charset() or "utf-8"
+            html_parts.append(payload.decode(charset, errors="replace"))
+        elif disp == "inline" and ctype.startswith("image/"):
+            attachments.append({
+                "index": att_idx,
+                "filename": f"inline-{att_idx + 1}.{ctype.split('/')[-1]}",
+                "content_type": ctype,
+                "size": len(payload),
+            })
+            att_idx += 1
+
+    walk_part(msg)
+    return {
+        "uid": str(uid),
+        "flags": list(flags or []),
+        "subject": _decode_mime_header(msg.get("Subject")) or "(no subject)",
+        "from": _decode_mime_header(msg.get("From")),
+        "to": _decode_mime_header(msg.get("To")),
+        "cc": _decode_mime_header(msg.get("Cc")),
+        "date": str(msg.get("Date") or ""),
+        "message_id": str(msg.get("Message-ID") or ""),
+        "references": str(msg.get("References") or ""),
+        "text_body": "\n".join(text_parts),
+        "html_body": "\n".join(html_parts),
+        "attachments": attachments,
+    }
+
+
+def extract_email_attachment(raw_bytes: bytes, idx: int) -> tuple[str, str, bytes]:
+    msg = email.message_from_bytes(raw_bytes, policy=email.policy.default)
+    cur = 0
+
+    def walk(part: email.message.Message) -> tuple[str, str, bytes] | None:
+        nonlocal cur
+        if part.is_multipart():
+            for sub in part.iter_parts():
+                res = walk(sub)
+                if res is not None:
+                    return res
+            return None
+        disp = (part.get_content_disposition() or "").lower()
+        filename = part.get_filename()
+        ctype = (part.get_content_type() or "application/octet-stream").lower()
+        if disp == "attachment" or filename or (disp == "inline" and ctype.startswith("image/")):
+            if cur == idx:
+                payload = part.get_payload(decode=True) or b""
+                safe_name = os.path.basename(_decode_mime_header(filename) or f"attachment-{idx + 1}")
+                return safe_name, ctype, payload
+            cur += 1
+        return None
+
+    found = walk(msg)
+    if found is None:
+        raise ValueError("Attachment not found.")
+    return found
+
+
+def ensure_mox_ctl_link() -> None:
+    """Mox `admin imapserve` expects config/ctl; symlink to ../data/ctl if missing."""
+    data_ctl = MOX_DIR / "data" / "ctl"
+    cfg_ctl = MOX_DIR / "config" / "ctl"
+    if data_ctl.exists() and not cfg_ctl.exists():
+        try:
+            cfg_ctl.symlink_to("../data/ctl")
+        except Exception:
+            pass
+
+
+def _valid_webmail_address(address: str) -> str:
+    addr = address.strip().lower()
+    if "@" not in addr:
+        raise ValueError("Invalid email address.")
+    mail = list_mox_mail()
+    all_addrs = {a.lower() for acc in mail["accounts"] for a in acc["addresses"] if "@" in a and not a.startswith("@")}
+    if addr not in all_addrs:
+        raise ValueError(f"Address '{addr}' is not configured in Mox.")
+    return addr
+
+
+def _imap_quote(name: str) -> str:
+    if any(ch in name for ch in ("\r", "\n", "\x00")):
+        raise ValueError("Invalid mailbox name.")
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _parse_imap_list_line(raw: bytes) -> tuple[list[str], str] | None:
+    line = raw.decode("utf-8", errors="replace").strip()
+    m = re.match(r'^\(([^)]*)\)\s+(?:"[^"]*"|NIL)\s+(.+)$', line)
+    if not m:
+        return None
+    flags = [f.strip() for f in m.group(1).split() if f.strip()]
+    name = m.group(2).strip()
+    if name.startswith('"') and name.endswith('"'):
+        name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return flags, name
+
+
+def _parse_imap_flags(meta: bytes) -> list[str]:
+    m = re.search(rb"FLAGS\s*\(([^)]*)\)", meta)
+    if not m:
+        return []
+    return [f.decode("utf-8", errors="ignore") for f in m.group(1).split() if f]
+
+
+@contextmanager
+def open_mox_imap(address: str):
+    if not MOX_BIN.exists():
+        raise RuntimeError(f"Mox binary not found at {MOX_BIN}")
+    ensure_mox_ctl_link()
+    cmd = (
+        f"{shlex.quote(str(MOX_BIN))} -config {shlex.quote(str(MOX_DIR / 'config' / 'mox.conf'))} "
+        f"admin imapserve {shlex.quote(address)}"
+    )
+    conn = imaplib.IMAP4_stream(cmd)
+    try:
+        yield conn
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+
+
+def webmail_list_folders(address: str) -> list[dict]:
+    order = {"Inbox": 0, "Drafts": 1, "Sent": 2, "Archive": 3, "Junk": 4, "Trash": 5}
+    folders: list[dict] = []
+    with open_mox_imap(address) as m:
+        typ, data = m.list()
+        if typ != "OK":
+            raise RuntimeError("Failed to list mailboxes.")
+        for raw in data or []:
+            if not isinstance(raw, bytes):
+                continue
+            parsed = _parse_imap_list_line(raw)
+            if not parsed:
+                continue
+            flags, name = parsed
+            total = unread = 0
+            st_typ, st_data = m.status(_imap_quote(name), "(MESSAGES UNSEEN)")
+            if st_typ == "OK" and st_data and isinstance(st_data[0], bytes):
+                sline = st_data[0].decode("utf-8", errors="ignore")
+                mm = re.search(r"MESSAGES\s+(\d+)", sline)
+                mu = re.search(r"UNSEEN\s+(\d+)", sline)
+                total = int(mm.group(1)) if mm else 0
+                unread = int(mu.group(1)) if mu else 0
+            folders.append({"name": name, "flags": flags, "total": total, "unread": unread})
+    folders.sort(key=lambda f: (order.get(f["name"], 50), f["name"].lower()))
+    return folders
+
+
+def webmail_list_messages(address: str, folder: str, limit: int = 30, offset: int = 0, search: str = "") -> dict:
+    limit = max(1, min(100, limit))
+    offset = max(0, offset)
+    with open_mox_imap(address) as m:
+        typ, _ = m.select(_imap_quote(folder), readonly=True)
+        if typ != "OK":
+            raise ValueError(f"Mailbox '{folder}' not found.")
+        if search.strip():
+            q = _imap_quote(search.strip())
+            st, uid_data = m.uid("SEARCH", "TEXT", q)
+            if st != "OK":
+                st, uid_data = m.uid("SEARCH", "ALL")
+        else:
+            st, uid_data = m.uid("SEARCH", "ALL")
+        all_uids = (uid_data[0].decode("ascii", errors="ignore").split() if st == "OK" and uid_data and uid_data[0] else [])
+        all_uids.reverse()  # newest first
+        total = len(all_uids)
+        page_uids = all_uids[offset:offset + limit]
+        messages: list[dict] = []
+        if page_uids:
+            uid_set = ",".join(page_uids)
+            ft, fdata = m.uid("FETCH", uid_set, "(UID FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE MESSAGE-ID)] BODYSTRUCTURE)")
+            if ft == "OK" and fdata:
+                by_uid: dict[str, dict] = {}
+                for item in fdata:
+                    if not isinstance(item, tuple) or len(item) < 2:
+                        continue
+                    meta, hdr_bytes = item[0], item[1]
+                    um = re.search(rb"UID\s+(\d+)", meta)
+                    if not um:
+                        continue
+                    uid_s = um.group(1).decode("ascii")
+                    flags = _parse_imap_flags(meta)
+                    hdr = email.message_from_bytes(hdr_bytes, policy=email.policy.default)
+                    has_att = b'"attachment"' in meta.lower() or b'"ATTACHMENT"' in meta
+                    by_uid[uid_s] = {
+                        "uid": uid_s,
+                        "flags": flags,
+                        "seen": "\\Seen" in flags,
+                        "flagged": "\\Flagged" in flags,
+                        "subject": _decode_mime_header(hdr.get("Subject")) or "(no subject)",
+                        "from": _decode_mime_header(hdr.get("From")),
+                        "to": _decode_mime_header(hdr.get("To")),
+                        "date": str(hdr.get("Date") or ""),
+                        "has_attachment": has_att,
+                    }
+                for u in page_uids:
+                    if u in by_uid:
+                        messages.append(by_uid[u])
+        return {"folder": folder, "messages": messages, "total": total, "limit": limit, "offset": offset}
+
+
+def _fetch_raw_message(m: imaplib.IMAP4, folder: str, uid: str, mark_seen: bool = False) -> tuple[bytes, list[str]]:
+    if not uid.isdigit():
+        raise ValueError("Invalid message UID.")
+    typ, _ = m.select(_imap_quote(folder), readonly=not mark_seen)
+    if typ != "OK":
+        raise ValueError(f"Mailbox '{folder}' not found.")
+    fetch_cmd = "(FLAGS BODY[])" if mark_seen else "(FLAGS BODY.PEEK[])"
+    ft, fdata = m.uid("FETCH", uid, fetch_cmd)
+    if ft != "OK" or not fdata:
+        raise ValueError("Message not found.")
+    for item in fdata:
+        if isinstance(item, tuple) and len(item) >= 2:
+            return item[1], _parse_imap_flags(item[0])
+    raise ValueError("Message not found.")
+
+
+def _build_outbound_message(from_addr: str, to_addr: str, subject: str, body: str, cc: str = "", in_reply_to: str = "", references: str = "") -> email.message.EmailMessage:
+    msg = email.message.EmailMessage()
+    msg["From"] = from_addr
+    msg["To"] = to_addr
+    if cc.strip():
+        msg["Cc"] = cc.strip()
+    msg["Subject"] = subject.strip() or "(no subject)"
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    msg["Message-ID"] = email.utils.make_msgid(domain=from_addr.split("@", 1)[1])
+    if in_reply_to.strip():
+        msg["In-Reply-To"] = in_reply_to.strip()
+    if references.strip():
+        msg["References"] = references.strip()
+    msg.set_content(body)
+    return msg
+
+
+def webmail_send_message(from_addr: str, password: str, to_addr: str, subject: str, body: str, cc: str = "", in_reply_to: str = "", references: str = "") -> dict:
+    if not password:
+        raise ValueError("Mailbox password is required to send email.")
+    if not to_addr.strip():
+        raise ValueError("Recipient (To) is required.")
+    msg = _build_outbound_message(from_addr, to_addr.strip(), subject, body, cc, in_reply_to, references)
+    raw = msg.as_bytes()
+    rcpts = [addr for _, addr in email.utils.getaddresses([to_addr, cc]) if addr]
+    if not rcpts:
+        raise ValueError("No valid recipient email addresses found.")
+
+    sent_via = ""
+    last_err = ""
+    # 1. Try SMTPS (465) on Mox's listener IP
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    for host_ip in _mox_public_https_ips():
+        try:
+            with smtplib.SMTP_SSL(host_ip, 465, timeout=15, context=ctx) as smtp:
+                smtp.login(from_addr, password)
+                smtp.sendmail(from_addr, rcpts, raw)
+            sent_via = "smtps"
+            break
+        except smtplib.SMTPAuthenticationError:
+            raise ValueError("Authentication failed — check the mailbox password.")
+        except Exception as e:
+            last_err = str(e)
+
+    # 2. Fallback: Mox WebAPIHTTP on localhost (works even without public TLS cert)
+    if not sent_via:
+        try:
+            auth_b64 = base64.b64encode(f"{from_addr}:{password}".encode("utf-8")).decode("ascii")
+            payload = json.dumps({
+                "From": [{"Address": from_addr}],
+                "To": [{"Address": r} for r in rcpts],
+                "Subject": msg["Subject"],
+                "Text": body,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "http://127.0.0.1/webapi/v0/Send",
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": f"Basic {auth_b64}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                resp.read()
+            sent_via = "webapi"
+        except Exception as e:
+            raise RuntimeError(f"Failed to send email ({last_err or e}).")
+
+    # Save a copy to Sent via IMAP PREAUTH
+    try:
+        with open_mox_imap(from_addr) as m:
+            m.append(_imap_quote("Sent"), "(\\Seen)", imaplib.Time2Internaldate(time.time()), raw)
+    except Exception:
+        pass
+    return {"ok": True, "via": sent_via, "message_id": msg["Message-ID"]}
 
 
 def list_mox_mail() -> dict:
@@ -1150,6 +1636,58 @@ def safe_site_path(domain: str, rel_path: str) -> Path:
     return target
 
 
+def validate_chmod_mode(raw: str) -> int:
+    s = raw.strip()
+    if not re.match(r"^0?[0-7]{3}$", s):
+        raise ValueError("Mode must be a 3-digit octal value (e.g. 644 or 755).")
+    return int(s, 8)
+
+
+def safe_unzip(zip_path: Path, dest_dir: Path, base_dir: Path, max_bytes: int = 50 * 1024 * 1024) -> int:
+    """Safely extract a zip archive preventing Zip-Slip traversal and huge expansions."""
+    dest_resolved = dest_dir.resolve()
+    base_resolved = base_dir.resolve()
+    total_size = 0
+    extracted = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        for info in infos:
+            member_name = info.filename
+            if member_name.startswith("/") or "\\" in member_name:
+                raise ValueError(f"Unsafe zip entry path: {member_name}")
+            target = (dest_resolved / member_name).resolve()
+            if target != base_resolved and not str(target).startswith(str(base_resolved) + os.sep):
+                raise ValueError(f"Zip-Slip path rejected: {member_name}")
+            if target != dest_resolved and not str(target).startswith(str(dest_resolved) + os.sep):
+                raise ValueError(f"Zip entry escapes destination directory: {member_name}")
+            total_size += info.file_size
+            if total_size > max_bytes:
+                raise ValueError("Archive exceeds 50 MB uncompressed safety limit.")
+        for info in infos:
+            member_name = info.filename
+            if not member_name or member_name == ".":
+                continue
+            target = (dest_resolved / member_name).resolve()
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                chown_web(target)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                chown_web(target)
+                extracted += 1
+    return extracted
+
+
+TEXT_EXTS = {
+    ".php", ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".json", ".xml", ".svg",
+    ".txt", ".md", ".csv", ".ini", ".conf", ".env", ".yml", ".yaml", ".toml", ".sh", ".py",
+    ".sql", ".htaccess", ".log", ".gitignore", ".lock",
+}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif"}
+
+
 def safe_db_path(name: str) -> Path:
     clean = name.strip().lower()
     if clean.endswith(".db"):
@@ -1157,6 +1695,91 @@ def safe_db_path(name: str) -> Path:
     if not DBNAME_RE.match(clean):
         raise ValueError("Invalid database name (use a-z, 0-9, -, _).")
     return DB_DIR / f"{clean}.db"
+
+
+SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+SQL_TYPES = {"INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC"}
+
+
+def quote_ident(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def validate_sql_ident(name: str, kind: str = "identifier") -> str:
+    s = name.strip()
+    if not SQL_IDENT_RE.match(s):
+        raise ValueError(f"Invalid {kind} name (use A-Z, a-z, 0-9, _; must not start with a digit).")
+    return s
+
+
+def sqlite_table_columns(conn: sqlite3.Connection, table: str) -> list[dict]:
+    rows = conn.execute(f"PRAGMA table_info({quote_ident(table)})").fetchall()
+    if not rows:
+        raise ValueError(f"Table '{table}' not found.")
+    return [
+        {
+            "cid": r[0],
+            "name": r[1],
+            "type": r[2] or "",
+            "notnull": bool(r[3]),
+            "default": r[4],
+            "pk": int(r[5]),
+        }
+        for r in rows
+    ]
+
+
+def sqlite_table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? AND name NOT LIKE 'sqlite_%'",
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
+def _format_cell(val):
+    if isinstance(val, (bytes, bytearray)):
+        return f"<BLOB {len(val)}B>"
+    return val
+
+
+def sqlite_create_table_sql(table: str, columns: list[dict]) -> str:
+    tname = validate_sql_ident(table, "table")
+    if not columns or not isinstance(columns, list):
+        raise ValueError("At least one column is required.")
+    col_defs: list[str] = []
+    pk_cols: list[str] = []
+    for col in columns:
+        cname = validate_sql_ident(str(col.get("name", "")), "column")
+        ctype = str(col.get("type", "TEXT")).strip().upper()
+        if ctype not in SQL_TYPES:
+            raise ValueError(f"Unsupported column type '{ctype}'.")
+        is_pk = bool(col.get("pk"))
+        is_ai = bool(col.get("autoincrement")) and is_pk and ctype == "INTEGER"
+        is_nn = bool(col.get("notnull")) and not is_pk
+        default_val = col.get("default")
+        parts = [quote_ident(cname), ctype]
+        if is_ai:
+            parts.append("PRIMARY KEY AUTOINCREMENT")
+        elif is_pk:
+            pk_cols.append(cname)
+        if is_nn:
+            parts.append("NOT NULL")
+        if default_val is not None and str(default_val).strip() != "":
+            d = str(default_val).strip()
+            if re.match(r"^-?\d+(?:\.\d+)?$", d) or d.upper() in ("NULL", "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME"):
+                parts.append(f"DEFAULT {d}")
+            else:
+                parts.append("DEFAULT '" + d.replace("'", "''") + "'")
+        col_defs.append(" ".join(parts))
+    if len(pk_cols) == 1 and not any("PRIMARY KEY AUTOINCREMENT" in cd for cd in col_defs):
+        col_defs = [
+            (cd + " PRIMARY KEY" if cd.startswith(quote_ident(pk_cols[0]) + " ") else cd)
+            for cd in col_defs
+        ]
+    elif len(pk_cols) > 1:
+        col_defs.append("PRIMARY KEY (" + ", ".join(quote_ident(c) for c in pk_cols) + ")")
+    return f"CREATE TABLE {quote_ident(tname)} ({', '.join(col_defs)})"
 
 
 def list_sqlite_dbs() -> list[dict]:
@@ -1425,7 +2048,15 @@ class PanelHandler(BaseHTTPRequestHandler):
                 domain = validate_domain(urllib.parse.unquote(m.group(1)), allow_reserved=True)
                 _, recs, rec_err = mox_cmd(["config", "dnsrecords", domain])
                 _, chk, chk_err = mox_cmd(["config", "dnscheck", domain], timeout=30)
-                self.send_json({"domain": domain, "records": recs or rec_err, "check": chk or chk_err})
+                raw_recs = recs or rec_err
+                raw_chk = chk or chk_err
+                self.send_json({
+                    "domain": domain,
+                    "records": raw_recs,
+                    "parsed_records": parse_mox_dns_records(raw_recs, domain),
+                    "check": raw_chk,
+                    "check_summary": parse_mox_dnscheck_summary(raw_chk),
+                })
                 return
 
             m = re.match(r"^/api/mail/domains/([^/]+)$", path)
@@ -1534,6 +2165,164 @@ class PanelHandler(BaseHTTPRequestHandler):
                 if code != 0:
                     raise RuntimeError(err.strip() or out.strip())
                 self.send_json({"ok": True})
+                return
+
+            # ---------- NATIVE WEBMAIL (MOX IMAP PREAUTH) ----------
+            if method == "GET" and path == "/api/webmail/accounts":
+                if not self.require_auth():
+                    return
+                mail = list_mox_mail()
+                addrs = []
+                for acc in mail["accounts"]:
+                    for ad in acc["addresses"]:
+                        if "@" in ad and not ad.startswith("@"):
+                            addrs.append({"account": acc["name"], "address": ad})
+                self.send_json({"accounts": addrs})
+                return
+
+            if method == "GET" and path == "/api/webmail/folders":
+                if not self.require_auth():
+                    return
+                addr = _valid_webmail_address(qs.get("address", [""])[0])
+                self.send_json({"address": addr, "folders": webmail_list_folders(addr)})
+                return
+
+            if method == "GET" and path == "/api/webmail/messages":
+                if not self.require_auth():
+                    return
+                addr = _valid_webmail_address(qs.get("address", [""])[0])
+                folder = qs.get("folder", ["Inbox"])[0]
+                limit = int(qs.get("limit", ["30"])[0] or 30)
+                offset = int(qs.get("offset", ["0"])[0] or 0)
+                search = qs.get("search", [""])[0]
+                self.send_json(webmail_list_messages(addr, folder, limit, offset, search))
+                return
+
+            if method == "GET" and path == "/api/webmail/message":
+                if not self.require_auth():
+                    return
+                addr = _valid_webmail_address(qs.get("address", [""])[0])
+                folder = qs.get("folder", ["Inbox"])[0]
+                uid = qs.get("uid", [""])[0]
+                with open_mox_imap(addr) as m:
+                    raw, flags = _fetch_raw_message(m, folder, uid, mark_seen=True)
+                self.send_json(parse_email_message(raw, uid=uid, flags=flags))
+                return
+
+            if method == "GET" and path == "/api/webmail/attachment":
+                if not self.require_auth():
+                    return
+                addr = _valid_webmail_address(qs.get("address", [""])[0])
+                folder = qs.get("folder", ["Inbox"])[0]
+                uid = qs.get("uid", [""])[0]
+                idx = int(qs.get("idx", ["0"])[0])
+                with open_mox_imap(addr) as m:
+                    raw, _ = _fetch_raw_message(m, folder, uid, mark_seen=False)
+                fname, ctype, payload = extract_email_attachment(raw, idx)
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
+            if method == "POST" and path == "/api/webmail/flags":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                addr = _valid_webmail_address(str(body.get("address", "")))
+                folder = str(body.get("folder", "Inbox"))
+                uid = str(body.get("uid", ""))
+                flag = str(body.get("flag", ""))
+                if flag not in ("\\Seen", "\\Flagged", "\\Answered"):
+                    raise ValueError("Unsupported flag.")
+                if not uid.isdigit():
+                    raise ValueError("Invalid UID.")
+                op = "+FLAGS.SILENT" if body.get("value") else "-FLAGS.SILENT"
+                with open_mox_imap(addr) as m:
+                    m.select(_imap_quote(folder), readonly=False)
+                    m.uid("STORE", uid, op, f"({flag})")
+                self.send_json({"ok": True})
+                return
+
+            if method == "POST" and path == "/api/webmail/move":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                addr = _valid_webmail_address(str(body.get("address", "")))
+                folder = str(body.get("folder", "Inbox"))
+                dest = str(body.get("dest", "Trash"))
+                uid = str(body.get("uid", ""))
+                if not uid.isdigit():
+                    raise ValueError("Invalid UID.")
+                with open_mox_imap(addr) as m:
+                    m.select(_imap_quote(folder), readonly=False)
+                    st, _ = m.uid("MOVE", uid, _imap_quote(dest))
+                    if st != "OK":
+                        m.uid("COPY", uid, _imap_quote(dest))
+                        m.uid("STORE", uid, "+FLAGS.SILENT", "(\\Deleted)")
+                        m.expunge()
+                self.send_json({"ok": True})
+                return
+
+            if method == "POST" and path == "/api/webmail/delete":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                addr = _valid_webmail_address(str(body.get("address", "")))
+                folder = str(body.get("folder", "Inbox"))
+                uid = str(body.get("uid", ""))
+                if not uid.isdigit():
+                    raise ValueError("Invalid UID.")
+                with open_mox_imap(addr) as m:
+                    m.select(_imap_quote(folder), readonly=False)
+                    if folder.lower() == "trash":
+                        m.uid("STORE", uid, "+FLAGS.SILENT", "(\\Deleted)")
+                        m.expunge()
+                    else:
+                        st, _ = m.uid("MOVE", uid, _imap_quote("Trash"))
+                        if st != "OK":
+                            m.uid("COPY", uid, _imap_quote("Trash"))
+                            m.uid("STORE", uid, "+FLAGS.SILENT", "(\\Deleted)")
+                            m.expunge()
+                self.send_json({"ok": True})
+                return
+
+            if method == "POST" and path == "/api/webmail/draft":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                addr = _valid_webmail_address(str(body.get("address", "")))
+                msg = _build_outbound_message(
+                    addr,
+                    str(body.get("to", "")),
+                    str(body.get("subject", "")),
+                    str(body.get("body", "")),
+                    str(body.get("cc", "")),
+                )
+                with open_mox_imap(addr) as m:
+                    m.append(_imap_quote("Drafts"), "(\\Draft \\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+                self.send_json({"ok": True})
+                return
+
+            if method == "POST" and path == "/api/webmail/send":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                addr = _valid_webmail_address(str(body.get("address", "")))
+                res = webmail_send_message(
+                    addr,
+                    str(body.get("password", "")),
+                    str(body.get("to", "")),
+                    str(body.get("subject", "")),
+                    str(body.get("body", "")),
+                    str(body.get("cc", "")),
+                    str(body.get("in_reply_to", "")),
+                    str(body.get("references", "")),
+                )
+                self.send_json(res)
                 return
 
             # ---------- WEBSITES ----------
@@ -1658,12 +2447,19 @@ class PanelHandler(BaseHTTPRequestHandler):
                 entries = []
                 for item in sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
                     st = item.stat()
+                    ext = item.suffix.lower()
+                    is_dir = item.is_dir()
+                    is_text = (not is_dir) and (ext in TEXT_EXTS or item.name in (".htaccess", ".env", "Dockerfile", "Makefile") or st.st_size == 0)
                     entries.append({
                         "name": item.name,
                         "path": str(item.relative_to(base)),
-                        "is_dir": item.is_dir(),
+                        "is_dir": is_dir,
                         "size": st.st_size,
                         "modified": int(st.st_mtime),
+                        "mode": format(stat.S_IMODE(st.st_mode), "04o"),
+                        "is_zip": (not is_dir) and ext == ".zip",
+                        "is_image": (not is_dir) and ext in IMAGE_EXTS,
+                        "is_text": is_text,
                     })
                 self.send_json({"domain": domain, "path": str(target.relative_to(base)), "entries": entries})
                 return
@@ -1739,6 +2535,156 @@ class PanelHandler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, "size": len(data)})
                 return
 
+            m = re.match(r"^/api/sites/([^/]+)/download$", path)
+            if method == "GET" and m:
+                if not self.require_auth():
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                rel = qs.get("path", [""])[0]
+                inline = qs.get("inline", ["0"])[0] == "1"
+                target = safe_site_path(domain, rel)
+                if not target.is_file():
+                    raise ValueError("File not found.")
+                if target.stat().st_size > 50 * 1024 * 1024:
+                    raise ValueError("File exceeds 50 MB download limit.")
+                ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+                disp = "inline" if inline else "attachment"
+                data = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", f'{disp}; filename="{target.name}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/rename$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                body = self.read_json()
+                src = safe_site_path(domain, str(body.get("from", "")).strip())
+                dst = safe_site_path(domain, str(body.get("to", "")).strip())
+                base = (WEB_ROOT_BASE / domain).resolve()
+                if src == base or src == base / "public":
+                    raise ValueError("Cannot rename or move site root directory.")
+                if not src.exists():
+                    raise ValueError("Source not found.")
+                if dst.exists():
+                    raise ValueError("Destination already exists.")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+                chown_web(dst)
+                self.send_json({"ok": True})
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/copy$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                body = self.read_json()
+                src = safe_site_path(domain, str(body.get("from", "")).strip())
+                dst = safe_site_path(domain, str(body.get("to", "")).strip())
+                if not src.exists():
+                    raise ValueError("Source not found.")
+                if dst.exists():
+                    raise ValueError("Destination already exists.")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if src.is_dir():
+                    shutil.copytree(src, dst)
+                    for p in [dst, *dst.rglob("*")]:
+                        chown_web(p)
+                else:
+                    shutil.copy2(src, dst)
+                    chown_web(dst)
+                self.send_json({"ok": True})
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/chmod$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                body = self.read_json()
+                target = safe_site_path(domain, str(body.get("path", "")).strip())
+                if not target.exists():
+                    raise ValueError("Target not found.")
+                mode = validate_chmod_mode(str(body.get("mode", "")))
+                os.chmod(target, mode)
+                self.send_json({"ok": True, "mode": format(mode, "04o")})
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/unzip$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                body = self.read_json()
+                rel = str(body.get("path", "")).strip()
+                zp = safe_site_path(domain, rel)
+                if not zp.is_file() or zp.suffix.lower() != ".zip":
+                    raise ValueError("Not a .zip file.")
+                base = (WEB_ROOT_BASE / domain).resolve()
+                count = safe_unzip(zp, zp.parent, base)
+                self.send_json({"ok": True, "extracted": count})
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/zip$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                body = self.read_json()
+                paths = body.get("paths") or []
+                dir_rel = str(body.get("dir", "public")).strip()
+                name = os.path.basename(str(body.get("name", "archive.zip")).strip())
+                if not name:
+                    raise ValueError("Archive name is required.")
+                if not name.lower().endswith(".zip"):
+                    name += ".zip"
+                if not paths:
+                    raise ValueError("Select at least one file or folder.")
+                dest_dir = safe_site_path(domain, dir_rel)
+                zip_target = safe_site_path(domain, f"{dir_rel}/{name}")
+                with zipfile.ZipFile(zip_target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for rel_item in paths:
+                        src = safe_site_path(domain, str(rel_item))
+                        if not src.exists() or src == zip_target:
+                            continue
+                        if src.is_dir():
+                            for child in src.rglob("*"):
+                                if child.is_file() and child != zip_target:
+                                    zf.write(child, arcname=str(child.relative_to(dest_dir)))
+                        else:
+                            zf.write(src, arcname=src.name)
+                chown_web(zip_target)
+                self.send_json({"ok": True, "name": name, "path": f"{dir_rel}/{name}"})
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/delete-batch$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                body = self.read_json()
+                paths = body.get("paths") or []
+                base = (WEB_ROOT_BASE / domain).resolve()
+                deleted = 0
+                for rel_item in paths:
+                    target = safe_site_path(domain, str(rel_item))
+                    if target == base or target == base / "public":
+                        raise ValueError("Cannot delete site root directory.")
+                    if target.is_dir():
+                        shutil.rmtree(target)
+                        deleted += 1
+                    elif target.exists():
+                        target.unlink()
+                        deleted += 1
+                self.send_json({"ok": True, "deleted": deleted})
+                return
+
             m = re.match(r"^/api/sites/([^/]+)$", path)
             if method == "DELETE" and m:
                 if not self.require_auth(write=True):
@@ -1782,21 +2728,252 @@ class PanelHandler(BaseHTTPRequestHandler):
                 return
 
             m = re.match(r"^/api/dbs/([^/]+)/tables$", path)
+            if m:
+                dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
+                if not dbp.exists():
+                    raise ValueError("Database not found.")
+                if method == "GET":
+                    if not self.require_auth():
+                        return
+                    tables = []
+                    with sqlite3.connect(dbp, timeout=5) as c:
+                        rows = c.execute(
+                            "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                        ).fetchall()
+                        for name, sql in rows:
+                            cnt = c.execute(f"SELECT COUNT(*) FROM {quote_ident(name)}").fetchone()[0]
+                            tables.append({"name": name, "sql": sql or "", "rows": cnt})
+                    self.send_json({"name": dbp.stem, "path": str(dbp), "size": dbp.stat().st_size, "tables": tables})
+                    return
+                if method == "POST":
+                    if not self.require_auth(write=True):
+                        return
+                    body = self.read_json()
+                    ddl = sqlite_create_table_sql(str(body.get("name", "")), body.get("columns") or [])
+                    with sqlite3.connect(dbp, timeout=10) as c:
+                        c.execute(ddl)
+                        c.commit()
+                    self.send_json({"ok": True, "sql": ddl})
+                    return
+
+            m = re.match(r"^/api/dbs/([^/]+)/table/([^/]+)/schema$", path)
+            if method == "GET" and m:
+                if not self.require_auth():
+                    return
+                dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
+                table = urllib.parse.unquote(m.group(2))
+                if not dbp.exists():
+                    raise ValueError("Database not found.")
+                with sqlite3.connect(dbp, timeout=5) as c:
+                    if not sqlite_table_exists(c, table):
+                        raise ValueError(f"Table '{table}' not found.")
+                    cols = sqlite_table_columns(c, table)
+                    sql_row = c.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                    ).fetchone()
+                    idx_rows = c.execute(f"PRAGMA index_list({quote_ident(table)})").fetchall()
+                    indexes = []
+                    for ir in idx_rows:
+                        icols = [x[2] for x in c.execute(f"PRAGMA index_info({quote_ident(ir[1])})").fetchall()]
+                        indexes.append({"name": ir[1], "unique": bool(ir[2]), "columns": icols})
+                    row_count = c.execute(f"SELECT COUNT(*) FROM {quote_ident(table)}").fetchone()[0]
+                self.send_json({
+                    "table": table,
+                    "columns": cols,
+                    "indexes": indexes,
+                    "sql": (sql_row[0] if sql_row else "") or "",
+                    "rows": row_count,
+                })
+                return
+
+            m = re.match(r"^/api/dbs/([^/]+)/table/([^/]+)/rows$", path)
+            if m:
+                dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
+                table = urllib.parse.unquote(m.group(2))
+                if not dbp.exists():
+                    raise ValueError("Database not found.")
+                if method == "GET":
+                    if not self.require_auth():
+                        return
+                    limit = max(1, min(200, int(qs.get("limit", ["50"])[0] or 50)))
+                    offset = max(0, int(qs.get("offset", ["0"])[0] or 0))
+                    search = qs.get("search", [""])[0].strip()
+                    sort_col = qs.get("sort", [""])[0].strip()
+                    sort_dir = "DESC" if qs.get("dir", ["asc"])[0].lower() == "desc" else "ASC"
+                    with sqlite3.connect(dbp, timeout=5) as c:
+                        if not sqlite_table_exists(c, table):
+                            raise ValueError(f"Table '{table}' not found.")
+                        cols = sqlite_table_columns(c, table)
+                        col_names = [col["name"] for col in cols]
+                        where_sql = ""
+                        params: list = []
+                        if search:
+                            like = f"%{search}%"
+                            where_sql = " WHERE " + " OR ".join(f"CAST({quote_ident(cn)} AS TEXT) LIKE ?" for cn in col_names)
+                            params.extend([like] * len(col_names))
+                        order_sql = ""
+                        if sort_col and sort_col in col_names:
+                            order_sql = f" ORDER BY {quote_ident(sort_col)} {sort_dir}"
+                        else:
+                            order_sql = " ORDER BY rowid ASC"
+                        qt = quote_ident(table)
+                        total = c.execute(f"SELECT COUNT(*) FROM {qt}{where_sql}", params).fetchone()[0]
+                        select_cols = ", ".join(quote_ident(cn) for cn in col_names)
+                        raw_rows = c.execute(
+                            f"SELECT rowid AS _sp_rowid, {select_cols} FROM {qt}{where_sql}{order_sql} LIMIT ? OFFSET ?",
+                            [*params, limit, offset],
+                        ).fetchall()
+                        rows = [
+                            {"rowid": r[0], "values": [_format_cell(v) for v in r[1:]]}
+                            for r in raw_rows
+                        ]
+                    self.send_json({
+                        "table": table,
+                        "columns": cols,
+                        "rows": rows,
+                        "total": total,
+                        "limit": limit,
+                        "offset": offset,
+                    })
+                    return
+                if method == "POST":
+                    if not self.require_auth(write=True):
+                        return
+                    body = self.read_json()
+                    values = body.get("values") or {}
+                    with sqlite3.connect(dbp, timeout=10) as c:
+                        if not sqlite_table_exists(c, table):
+                            raise ValueError(f"Table '{table}' not found.")
+                        valid_cols = {col["name"] for col in sqlite_table_columns(c, table)}
+                        insert_cols = [k for k in values.keys() if k in valid_cols]
+                        if not insert_cols:
+                            cur = c.execute(f"INSERT INTO {quote_ident(table)} DEFAULT VALUES")
+                        else:
+                            cols_sql = ", ".join(quote_ident(k) for k in insert_cols)
+                            placeholders = ", ".join("?" for _ in insert_cols)
+                            cur = c.execute(
+                                f"INSERT INTO {quote_ident(table)} ({cols_sql}) VALUES ({placeholders})",
+                                [values[k] for k in insert_cols],
+                            )
+                        c.commit()
+                    self.send_json({"ok": True, "rowid": cur.lastrowid})
+                    return
+                if method == "PUT":
+                    if not self.require_auth(write=True):
+                        return
+                    body = self.read_json()
+                    rowid = int(body["rowid"])
+                    values = body.get("values") or {}
+                    with sqlite3.connect(dbp, timeout=10) as c:
+                        if not sqlite_table_exists(c, table):
+                            raise ValueError(f"Table '{table}' not found.")
+                        valid_cols = {col["name"] for col in sqlite_table_columns(c, table)}
+                        upd_cols = [k for k in values.keys() if k in valid_cols]
+                        if not upd_cols:
+                            raise ValueError("No valid columns to update.")
+                        set_sql = ", ".join(f"{quote_ident(k)} = ?" for k in upd_cols)
+                        cur = c.execute(
+                            f"UPDATE {quote_ident(table)} SET {set_sql} WHERE rowid = ?",
+                            [values[k] for k in upd_cols] + [rowid],
+                        )
+                        c.commit()
+                    self.send_json({"ok": True, "changes": cur.rowcount})
+                    return
+                if method == "DELETE":
+                    if not self.require_auth(write=True):
+                        return
+                    body = self.read_json()
+                    rowid = int(body["rowid"])
+                    with sqlite3.connect(dbp, timeout=10) as c:
+                        if not sqlite_table_exists(c, table):
+                            raise ValueError(f"Table '{table}' not found.")
+                        cur = c.execute(f"DELETE FROM {quote_ident(table)} WHERE rowid = ?", (rowid,))
+                        c.commit()
+                    self.send_json({"ok": True, "changes": cur.rowcount})
+                    return
+
+            m = re.match(r"^/api/dbs/([^/]+)/table/([^/]+)/column$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
+                table = urllib.parse.unquote(m.group(2))
+                if not dbp.exists():
+                    raise ValueError("Database not found.")
+                body = self.read_json()
+                cname = validate_sql_ident(str(body.get("name", "")), "column")
+                ctype = str(body.get("type", "TEXT")).strip().upper()
+                if ctype not in SQL_TYPES:
+                    raise ValueError(f"Unsupported column type '{ctype}'.")
+                default_val = body.get("default")
+                parts = [quote_ident(cname), ctype]
+                if body.get("notnull"):
+                    parts.append("NOT NULL")
+                if default_val is not None and str(default_val).strip() != "":
+                    d = str(default_val).strip()
+                    if re.match(r"^-?\d+(?:\.\d+)?$", d) or d.upper() in ("NULL", "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME"):
+                        parts.append(f"DEFAULT {d}")
+                    else:
+                        parts.append("DEFAULT '" + d.replace("'", "''") + "'")
+                with sqlite3.connect(dbp, timeout=10) as c:
+                    if not sqlite_table_exists(c, table):
+                        raise ValueError(f"Table '{table}' not found.")
+                    c.execute(f"ALTER TABLE {quote_ident(table)} ADD COLUMN {' '.join(parts)}")
+                    c.commit()
+                self.send_json({"ok": True})
+                return
+
+            m = re.match(r"^/api/dbs/([^/]+)/table/([^/]+)$", path)
+            if method == "DELETE" and m:
+                if not self.require_auth(write=True):
+                    return
+                dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
+                table = urllib.parse.unquote(m.group(2))
+                if not dbp.exists():
+                    raise ValueError("Database not found.")
+                with sqlite3.connect(dbp, timeout=10) as c:
+                    if not sqlite_table_exists(c, table):
+                        raise ValueError(f"Table '{table}' not found.")
+                    c.execute(f"DROP TABLE {quote_ident(table)}")
+                    c.commit()
+                self.send_json({"ok": True})
+                return
+
+            m = re.match(r"^/api/dbs/([^/]+)/export$", path)
             if method == "GET" and m:
                 if not self.require_auth():
                     return
                 dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
                 if not dbp.exists():
                     raise ValueError("Database not found.")
-                tables = []
-                with sqlite3.connect(dbp, timeout=5) as c:
-                    rows = c.execute(
-                        "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-                    ).fetchall()
-                    for name, sql in rows:
-                        cnt = c.execute(f'SELECT COUNT(*) FROM "{name.replace(chr(34), chr(34)*2)}"').fetchone()[0]
-                        tables.append({"name": name, "sql": sql or "", "rows": cnt})
-                self.send_json({"name": dbp.stem, "path": str(dbp), "tables": tables})
+                with sqlite3.connect(dbp, timeout=10) as c:
+                    dump = "\n".join(c.iterdump()) + "\n"
+                data = dump.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/sql; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{dbp.stem}.sql"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            m = re.match(r"^/api/dbs/([^/]+)/import$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                dbp = safe_db_path(urllib.parse.unquote(m.group(1)))
+                if not dbp.exists():
+                    raise ValueError("Database not found.")
+                body = self.read_json()
+                sql_script = str(body.get("sql", ""))
+                if not sql_script.strip():
+                    raise ValueError("SQL script is empty.")
+                if len(sql_script.encode("utf-8")) > 5 * 1024 * 1024:
+                    raise ValueError("SQL import exceeds 5 MB limit.")
+                with sqlite3.connect(dbp, timeout=15) as c:
+                    c.executescript(sql_script)
+                    c.commit()
+                self.send_json({"ok": True})
                 return
 
             m = re.match(r"^/api/dbs/([^/]+)/query$", path)
