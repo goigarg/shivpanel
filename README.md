@@ -107,7 +107,14 @@ cd shivpanel
 bash install.sh --docker
 ```
 
-Or run Docker Compose directly:
+Or pull the prebuilt multi-arch image from GitHub Container Registry (`amd64` / `arm64`):
+
+```bash
+docker pull ghcr.io/goigarg/shivpanel:latest
+docker compose --env-file config.env up -d
+```
+
+Or build & run Docker Compose locally:
 
 ```bash
 cp config.example.env config.env
@@ -196,6 +203,7 @@ ShivPanel/
 ├── .github/
 │   ├── workflows/ci.yml       # ShellCheck, Compose check, Docker build, py_compile, tests
 │   ├── workflows/deploy.yml   # Optional SSH auto-deploy to native VPS install via Secrets
+│   ├── workflows/docker-publish.yml # Multi-arch GHCR image publish (latest & tags)
 │   ├── ISSUE_TEMPLATE/        # Bug report & feature request forms
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── CHANGELOG.md

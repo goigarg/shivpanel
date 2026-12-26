@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
       args:
         INSTALL_UNBOUND: "${INSTALL_UNBOUND:-no}"
-    image: shivpanel:lite-alpine
+    image: ghcr.io/goigarg/shivpanel:latest
     container_name: shivpanel
     restart: unless-stopped
     environment:
