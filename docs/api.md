@@ -96,6 +96,21 @@ Database names must match `^[a-z0-9][a-z0-9_-]{0,48}$` and are stored at `<db_di
 
 ---
 
+## Cron Jobs
+
+Cron jobs are stored in `panel.db` and synced to root's `crontab` inside a managed `# >>> SHIVPANEL_CRON_START` … `# <<< SHIVPANEL_CRON_END` block (preserving existing user entries).
+
+| Method | Path | Body | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/cron` | — | List cron jobs, `crontab_available`, and `cron_service` status |
+| `POST` | `/api/cron` | `{"name", "schedule", "command", "enabled"}` | Create a cron job and sync crontab |
+| `PUT` | `/api/cron/{id}` | `{"name", "schedule", "command", "enabled"}` | Update a cron job and sync crontab |
+| `POST` | `/api/cron/{id}/toggle` | `{"enabled": bool}` | Enable or pause a cron job |
+| `POST` | `/api/cron/{id}/run` | — | Execute immediately (60s timeout) and return exit code, duration, and output |
+| `DELETE` | `/api/cron/{id}` | — | Delete a cron job and sync crontab |
+
+---
+
 ## Settings
 
 | Method | Path | Body | Description |

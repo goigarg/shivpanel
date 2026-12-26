@@ -109,6 +109,7 @@ pre.box { background: var(--surface-2); border: 1px solid var(--border); border-
     <button class="nav-btn" data-tab="mail" onclick="switchTab('mail')">Mail (Mox)</button>
     <button class="nav-btn" data-tab="sites" onclick="switchTab('sites')">Websites</button>
     <button class="nav-btn" data-tab="dbs" onclick="switchTab('dbs')">SQLite DBs</button>
+    <button class="nav-btn" data-tab="cron" onclick="switchTab('cron')">Cron Jobs</button>
     <button class="nav-btn" data-tab="api" onclick="switchTab('api')">API & Settings</button>
     <div class="aside-footer">
       <a class="ext-link" id="linkAdmin" href="#" target="_blank">↗ Mox Admin</a>
@@ -209,6 +210,7 @@ function switchTab(tab) {
   if (tab === 'mail') renderMail();
   if (tab === 'sites') renderSites();
   if (tab === 'dbs') renderDbs();
+  if (tab === 'cron') renderCron();
   if (tab === 'api') renderApi();
 }
 
@@ -553,6 +555,134 @@ async function runSql(name) {
       out.innerHTML = `<span class="pill ok">Done · rows affected: ${r.changes}</span>`;
     }
   } catch (err) { out.innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+
+const CRON_PRESETS = [
+  ['', 'Custom schedule'],
+  ['* * * * *', 'Every minute'],
+  ['*/5 * * * *', 'Every 5 minutes'],
+  ['0 * * * *', 'Hourly'],
+  ['0 3 * * *', 'Daily at 03:00'],
+  ['0 3 * * 0', 'Weekly (Sun 03:00)'],
+  ['0 3 1 * *', 'Monthly (1st 03:00)'],
+  ['@reboot', 'On reboot'],
+];
+let cronCache = [];
+
+function fmtTimeAgo(ts) {
+  if (!ts) return 'never';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  if (diff < 60) return diff + 's ago';
+  if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+  if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+  return Math.floor(diff / 86400) + 'd ago';
+}
+
+async function renderCron() {
+  const c = document.getElementById('content');
+  c.innerHTML = '<div class="muted">Loading…</div>';
+  try {
+    const d = await api('/api/cron');
+    cronCache = d.jobs;
+    const presetOpts = CRON_PRESETS.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
+    c.innerHTML = `
+      <div class="page-head">
+        <h2>Cron Jobs</h2>
+        <div class="btn-row">
+          <span class="pill ${d.cron_service==='active'?'ok':'bad'}">● crond: ${esc(d.cron_service)}</span>
+          <button class="btn sm" onclick="renderCron()">Refresh</button>
+        </div>
+      </div>
+      <div class="card">
+        <form class="form-grid" onsubmit="addCron(event)">
+          <div><label>Job Name</label><input id="cronName" placeholder="Daily SQLite backup" required /></div>
+          <div><label>Preset</label><select onchange="if(this.value)document.getElementById('cronSched').value=this.value">${presetOpts}</select></div>
+          <div><label>Schedule</label><input id="cronSched" class="mono" placeholder="0 3 * * *" value="0 3 * * *" required /></div>
+          <div style="grid-column:1 / -1"><label>Command</label><input id="cronCmd" class="mono" placeholder="php /var/www/example.com/public/cron.php" required /></div>
+          <div><button class="btn primary" type="submit">Add Cron Job</button></div>
+        </form>
+        ${d.crontab_available ? '<p class="muted" style="margin:.7rem 0 0;font-size:12px">Synced to root\'s crontab inside a managed <code>SHIVPANEL_CRON</code> block (preserves your own entries).</p>' : '<p style="color:var(--err);margin:.7rem 0 0;font-size:12.5px"><code>crontab</code> binary not found on this host.</p>'}
+      </div>
+      <div class="card">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Name</th><th>Schedule</th><th>Command</th><th>Last Run</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${d.jobs.length ? d.jobs.map(j => `<tr>
+              <td><strong>${esc(j.name)}</strong></td>
+              <td><span class="pill accent mono">${esc(j.schedule)}</span></td>
+              <td class="mono muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(j.command)}">${esc(j.command)}</td>
+              <td class="muted">${esc(fmtTimeAgo(j.last_run))}${j.last_status ? ` <span class="pill ${j.last_status==='ok'?'ok':'bad'}" style="margin-left:4px">${esc(j.last_status)}</span>` : ''}</td>
+              <td><span class="pill ${j.enabled?'ok':'bad'}">${j.enabled?'active':'paused'}</span></td>
+              <td class="btn-row">
+                <button class="btn sm" onclick="runCron(${j.id})">Run</button>
+                <button class="btn sm" onclick="editCronModal(${j.id})">Edit</button>
+                <button class="btn sm" onclick="toggleCron(${j.id}, ${!j.enabled})">${j.enabled?'Disable':'Enable'}</button>
+                <button class="btn sm danger" onclick="rmCron(${j.id})">Delete</button>
+              </td>
+            </tr>`).join('') : '<tr><td colspan="6" class="muted">No cron jobs yet. Add one above.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function addCron(e) {
+  e.preventDefault();
+  try {
+    const r = await api('/api/cron', { method:'POST', body:{ name: cronName.value, schedule: cronSched.value, command: cronCmd.value, enabled: true } });
+    toast(r.synced ? 'Cron job added' : ('Saved (sync warning: ' + r.sync_warning + ')'), r.synced ? 'ok' : 'err');
+    renderCron();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function toggleCron(id, enable) {
+  try {
+    const r = await api('/api/cron/' + id + '/toggle', { method:'POST', body:{ enabled: enable } });
+    toast(r.synced ? (enable ? 'Job enabled' : 'Job paused') : ('Sync warning: ' + r.sync_warning), r.synced ? 'ok' : 'err');
+    renderCron();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function runCron(id) {
+  openModal('Running Cron Job…', '<div class="muted">Executing (timeout 60s)…</div>');
+  try {
+    const r = await api('/api/cron/' + id + '/run', { method:'POST' });
+    document.getElementById('modalTitle').textContent = `Cron Result — ${r.status} (${r.duration_ms} ms)`;
+    document.getElementById('modalBody').innerHTML = `<div class="btn-row" style="margin-bottom:.6rem"><span class="pill ${r.ok?'ok':'bad'}">${esc(r.status)}</span><span class="muted">Duration: ${r.duration_ms} ms</span></div><pre class="box">${esc(r.output || '(no output)')}</pre>`;
+    renderCron();
+  } catch (err) { document.getElementById('modalBody').innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+
+function editCronModal(id) {
+  const j = cronCache.find(x => x.id === id);
+  if (!j) return;
+  openModal('Edit Cron Job', `
+    <form onsubmit="saveCronEdit(event, ${j.id})" style="display:grid;gap:.8rem">
+      <div><label>Job Name</label><input id="ecName" value="${esc(j.name)}" required /></div>
+      <div><label>Schedule</label><input id="ecSched" class="mono" value="${esc(j.schedule)}" required /></div>
+      <div><label>Command</label><input id="ecCmd" class="mono" value="${esc(j.command)}" required /></div>
+      <label style="display:flex;align-items:center;gap:.45rem;margin:0"><input id="ecEn" type="checkbox" style="width:auto" ${j.enabled?'checked':''} /> Enabled</label>
+      <div class="btn-row"><button class="btn primary" type="submit">Save Changes</button></div>
+    </form>`);
+}
+
+async function saveCronEdit(e, id) {
+  e.preventDefault();
+  try {
+    const r = await api('/api/cron/' + id, { method:'PUT', body:{ name: ecName.value, schedule: ecSched.value, command: ecCmd.value, enabled: ecEn.checked } });
+    closeModal();
+    toast(r.synced ? 'Cron job updated' : ('Sync warning: ' + r.sync_warning), r.synced ? 'ok' : 'err');
+    renderCron();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function rmCron(id) {
+  if (!confirm('Delete this cron job?')) return;
+  try {
+    const r = await api('/api/cron/' + id, { method:'DELETE' });
+    toast(r.synced ? 'Cron job deleted' : ('Sync warning: ' + r.sync_warning), r.synced ? 'ok' : 'err');
+    renderCron();
+  } catch (err) { toast(err.message, 'err'); }
 }
 
 async function renderApi() {

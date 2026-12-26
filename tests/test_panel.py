@@ -161,6 +161,48 @@ class ShivPanelTests(unittest.TestCase):
         self.assertRegex(self.app.APP_VERSION, r"^\d+\.\d+\.\d+$")
         self.assertEqual(self.app.PanelHandler.server_version, f"ShivPanel/{self.app.APP_VERSION}")
 
+    def test_get_container_memory_cgroup_v2(self) -> None:
+        cg = self.base / "cg"
+        cg.mkdir()
+        (cg / "memory.current").write_text("99217408\n", encoding="utf-8")
+        (cg / "memory.stat").write_text("anon 54874112\ninactive_file 37859328\n", encoding="utf-8")
+        (cg / "memory.max").write_text("max\n", encoding="utf-8")
+        used, total = self.app.get_container_memory(4 * 1024**3, cg)
+        self.assertEqual(used, 99217408 - 37859328)
+        self.assertEqual(total, 4 * 1024**3)
+
+        (cg / "memory.max").write_text(str(512 * 1024**2) + "\n", encoding="utf-8")
+        used, total = self.app.get_container_memory(4 * 1024**3, cg)
+        self.assertEqual(total, 512 * 1024**2)
+
+    def test_cron_validation_and_render(self) -> None:
+        self.assertEqual(self.app.validate_cron_schedule("0  3  * * *"), "0 3 * * *")
+        self.assertEqual(self.app.validate_cron_schedule("*/5 * * * 1-5"), "*/5 * * * 1-5")
+        self.assertEqual(self.app.validate_cron_schedule("@DAILY"), "@daily")
+        for bad in ("", "0 3 * *", "* * * * * bad", "@never", "0 3 * * *\n* * * * *"):
+            with self.assertRaises(ValueError):
+                self.app.validate_cron_schedule(bad)
+
+        self.assertEqual(self.app.validate_cron_command("echo hi"), "echo hi")
+        for bad in ("", "echo hi\nrm -rf /", "a" * 1001):
+            with self.assertRaises(ValueError):
+                self.app.validate_cron_command(bad)
+
+        existing = "0 1 * * * /usr/local/bin/user-job\n"
+        jobs = [
+            {"id": 1, "name": "Backup", "schedule": "0 3 * * *", "command": "echo backup", "enabled": 1},
+            {"id": 2, "name": "Paused", "schedule": "*/5 * * * *", "command": "echo skip", "enabled": 0},
+        ]
+        rendered = self.app.render_managed_crontab(existing, jobs)
+        self.assertIn("0 1 * * * /usr/local/bin/user-job", rendered)
+        self.assertIn("# >>> SHIVPANEL_CRON_START", rendered)
+        self.assertIn("0 3 * * * echo backup", rendered)
+        self.assertNotIn("echo skip", rendered)
+
+        cleared = self.app.render_managed_crontab(rendered, [])
+        self.assertIn("0 1 * * * /usr/local/bin/user-job", cleared)
+        self.assertNotIn("SHIVPANEL_CRON_START", cleared)
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

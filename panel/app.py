@@ -93,6 +93,10 @@ PRIMARY_MAIL_DOMAIN = str(CFG.get("mail_domain", "")).strip().lower()
 
 START_MARKER = "# >>> SHIVPANEL_SITES_START"
 END_MARKER = "# <<< SHIVPANEL_SITES_END"
+CRON_START_MARKER = "# >>> SHIVPANEL_CRON_START"
+CRON_END_MARKER = "# <<< SHIVPANEL_CRON_END"
+CRON_SPECIALS = {"@reboot", "@hourly", "@daily", "@midnight", "@weekly", "@monthly", "@yearly", "@annually"}
+CRON_FIELD_RE = re.compile(r"^[0-9*/,\-]+$")
 
 DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
@@ -161,6 +165,18 @@ def init_db() -> tuple[str | None, str | None]:
                 proxy_url TEXT NOT NULL DEFAULT '',
                 enabled INTEGER NOT NULL DEFAULT 1,
                 created_at INTEGER NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS cron_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                schedule TEXT NOT NULL,
+                command TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL,
+                last_run INTEGER NOT NULL DEFAULT 0,
+                last_status TEXT NOT NULL DEFAULT ''
             )"""
         )
 
@@ -247,6 +263,89 @@ def mox_cmd(subargs: list[str], stdin_text: str | None = None, timeout: int = 30
     if not MOX_BIN.exists():
         return 1, "", f"Mox binary not found at {MOX_BIN}"
     return run_cmd([str(MOX_BIN), *subargs], cwd=MOX_DIR, stdin_text=stdin_text, timeout=timeout)
+
+
+def validate_cron_schedule(schedule: str) -> str:
+    s = " ".join(schedule.strip().split())
+    if not s:
+        raise ValueError("Cron schedule cannot be empty.")
+    if s.startswith("@"):
+        low = s.lower()
+        if low not in CRON_SPECIALS:
+            raise ValueError(f"Unsupported cron special schedule '{s}'.")
+        return low
+    parts = s.split(" ")
+    if len(parts) != 5 or not all(CRON_FIELD_RE.match(p) for p in parts):
+        raise ValueError("Use a 5-field cron expression (e.g. '0 3 * * *') or @hourly/@daily/@weekly/@monthly/@reboot.")
+    return " ".join(parts)
+
+
+def validate_cron_command(command: str) -> str:
+    cmd = command.strip()
+    if not cmd:
+        raise ValueError("Command cannot be empty.")
+    if any(ch in cmd for ch in ("\n", "\r", "\x00")):
+        raise ValueError("Command must be a single line.")
+    if len(cmd) > 1000:
+        raise ValueError("Command exceeds 1000 character limit.")
+    return cmd
+
+
+def render_managed_crontab(existing_text: str, jobs: list[dict]) -> str:
+    pattern = re.compile(
+        rf"\n?{re.escape(CRON_START_MARKER)}.*?{re.escape(CRON_END_MARKER)}\n?", re.DOTALL
+    )
+    cleaned = re.sub(pattern, "\n", existing_text).strip("\n")
+    active = [j for j in jobs if j["enabled"]]
+    if not active:
+        return (cleaned + "\n") if cleaned else ""
+    block = [CRON_START_MARKER]
+    for j in active:
+        safe_name = " ".join(str(j["name"]).splitlines()).strip()[:80]
+        block.append(f"# shivpanel-job:{j['id']} {safe_name}")
+        block.append(f"{j['schedule']} {j['command']}")
+    block.append(CRON_END_MARKER)
+    return ((cleaned + "\n\n") if cleaned else "") + "\n".join(block) + "\n"
+
+
+def list_cron_jobs() -> list[dict]:
+    with db_connect() as conn:
+        rows = conn.execute(
+            "SELECT id, name, schedule, command, enabled, created_at, last_run, last_status FROM cron_jobs ORDER BY id"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def cron_service_state() -> str:
+    if INIT_SYSTEM == "docker":
+        return "active" if _find_service_pids("crond") else "inactive"
+    for svc in ("cron", "crond", "cronie"):
+        if service_state(svc) == "active":
+            return "active"
+    return "inactive"
+
+
+def sync_crontab() -> tuple[bool, str]:
+    if not shutil.which("crontab"):
+        return False, "crontab binary not found on this host."
+    code, out, err = run_cmd(["crontab", "-l"], timeout=10)
+    if code != 0:
+        low = (err or out).lower()
+        if "no crontab" in low or "can't open" in low:
+            existing = ""
+        else:
+            return False, (err or out).strip() or "Failed to read crontab."
+    else:
+        existing = out
+    updated = render_managed_crontab(existing, list_cron_jobs())
+    if not updated:
+        # Remove empty crontab cleanly if user has no entries left
+        run_cmd(["crontab", "-r"], timeout=10)
+        return True, ""
+    wcode, wout, werr = run_cmd(["crontab", "-"], stdin_text=updated, timeout=10)
+    if wcode != 0:
+        return False, (werr or wout).strip() or "Failed to install crontab."
+    return True, ""
 
 
 def _find_service_pids(name: str) -> list[int]:
@@ -338,6 +437,55 @@ def service_state(name: str) -> str:
     return out.strip() if code == 0 else (out.strip() or "inactive")
 
 
+def get_container_memory(host_total: int, cgroup_root: Path = Path("/sys/fs/cgroup")) -> tuple[int, int] | None:
+    """Return (used_bytes, total_bytes) from cgroup v2 or v1 to match `docker stats`."""
+    # cgroup v2
+    cur_v2 = cgroup_root / "memory.current"
+    if cur_v2.exists():
+        try:
+            used = int(cur_v2.read_text().strip())
+            stat_v2 = cgroup_root / "memory.stat"
+            if stat_v2.exists():
+                for line in stat_v2.read_text().splitlines():
+                    parts = line.split()
+                    if len(parts) == 2 and parts[0] == "inactive_file":
+                        used = max(0, used - int(parts[1]))
+                        break
+            max_v2 = cgroup_root / "memory.max"
+            total = host_total
+            if max_v2.exists():
+                raw_max = max_v2.read_text().strip()
+                if raw_max.isdigit():
+                    lim = int(raw_max)
+                    if 0 < lim < (host_total or lim + 1):
+                        total = lim
+            return used, total
+        except Exception:
+            pass
+    # cgroup v1
+    cur_v1 = cgroup_root / "memory" / "memory.usage_in_bytes"
+    if cur_v1.exists():
+        try:
+            used = int(cur_v1.read_text().strip())
+            stat_v1 = cgroup_root / "memory" / "memory.stat"
+            if stat_v1.exists():
+                for line in stat_v1.read_text().splitlines():
+                    parts = line.split()
+                    if len(parts) == 2 and parts[0] == "total_inactive_file":
+                        used = max(0, used - int(parts[1]))
+                        break
+            max_v1 = cgroup_root / "memory" / "memory.limit_in_bytes"
+            total = host_total
+            if max_v1.exists():
+                lim = int(max_v1.read_text().strip())
+                if 0 < lim < (host_total or lim + 1):
+                    total = lim
+            return used, total
+        except Exception:
+            pass
+    return None
+
+
 def get_system_stats() -> dict:
     mem_total = mem_avail = swap_total = swap_free = 0
     try:
@@ -355,6 +503,11 @@ def get_system_stats() -> dict:
                     swap_free = val
     except Exception:
         pass
+    mem_used = max(0, mem_total - mem_avail)
+    if INIT_SYSTEM == "docker":
+        cg_mem = get_container_memory(mem_total)
+        if cg_mem is not None:
+            mem_used, mem_total = cg_mem
     disk = shutil.disk_usage("/")
     load1, load5, load15 = os.getloadavg()
     uptime_s = 0.0
@@ -371,7 +524,7 @@ def get_system_stats() -> dict:
     }
     return {
         "mem_total": mem_total,
-        "mem_used": max(0, mem_total - mem_avail),
+        "mem_used": mem_used,
         "swap_total": swap_total,
         "swap_used": max(0, swap_total - swap_free),
         "disk_total": disk.total,
@@ -882,6 +1035,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "mail_accounts": len(mail["accounts"]),
                     "sites": site_count,
                     "databases": len(list_sqlite_dbs()),
+                    "cron_jobs": len(list_cron_jobs()),
                 }
                 self.send_json(stats)
                 return
@@ -1320,6 +1474,135 @@ class PanelHandler(BaseHTTPRequestHandler):
                         p.unlink()
                 self.send_json({"ok": True})
                 return
+
+            # ---------- CRON JOBS ----------
+            if method == "GET" and path == "/api/cron":
+                if not self.require_auth():
+                    return
+                self.send_json({
+                    "jobs": list_cron_jobs(),
+                    "crontab_available": bool(shutil.which("crontab")),
+                    "cron_service": cron_service_state(),
+                })
+                return
+
+            if method == "POST" and path == "/api/cron":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                name = " ".join(str(body.get("name", "")).splitlines()).strip()[:80]
+                if not name:
+                    raise ValueError("Job name is required.")
+                schedule = validate_cron_schedule(str(body.get("schedule", "")))
+                command = validate_cron_command(str(body.get("command", "")))
+                enabled = 1 if body.get("enabled", True) else 0
+                with db_connect() as conn:
+                    cur = conn.execute(
+                        "INSERT INTO cron_jobs(name, schedule, command, enabled, created_at) VALUES(?,?,?,?,?)",
+                        (name, schedule, command, enabled, int(time.time())),
+                    )
+                    job_id = cur.lastrowid
+                    conn.commit()
+                    row = conn.execute(
+                        "SELECT id, name, schedule, command, enabled, created_at, last_run, last_status FROM cron_jobs WHERE id=?",
+                        (job_id,),
+                    ).fetchone()
+                synced, sync_err = sync_crontab()
+                self.send_json({"ok": True, "job": dict(row), "synced": synced, "sync_warning": sync_err})
+                return
+
+            m = re.match(r"^/api/cron/(\d+)/toggle$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                job_id = int(m.group(1))
+                body = self.read_json()
+                enabled = 1 if body.get("enabled") else 0
+                with db_connect() as conn:
+                    cur = conn.execute("UPDATE cron_jobs SET enabled=? WHERE id=?", (enabled, job_id))
+                    conn.commit()
+                    if cur.rowcount == 0:
+                        self.send_json({"error": "Cron job not found."}, 404)
+                        return
+                synced, sync_err = sync_crontab()
+                self.send_json({"ok": True, "synced": synced, "sync_warning": sync_err})
+                return
+
+            m = re.match(r"^/api/cron/(\d+)/run$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                job_id = int(m.group(1))
+                with db_connect() as conn:
+                    row = conn.execute("SELECT id, name, command FROM cron_jobs WHERE id=?", (job_id,)).fetchone()
+                if not row:
+                    self.send_json({"error": "Cron job not found."}, 404)
+                    return
+                started = time.time()
+                try:
+                    proc = subprocess.run(
+                        ["/bin/sh", "-c", row["command"]],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    exit_code = proc.returncode
+                    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+                    status = "ok" if exit_code == 0 else f"exit {exit_code}"
+                except subprocess.TimeoutExpired:
+                    exit_code = -1
+                    output = "Command timed out after 60 seconds."
+                    status = "timeout"
+                duration_ms = int((time.time() - started) * 1000)
+                with db_connect() as conn:
+                    conn.execute(
+                        "UPDATE cron_jobs SET last_run=?, last_status=? WHERE id=?",
+                        (int(time.time()), status, job_id),
+                    )
+                    conn.commit()
+                self.send_json({
+                    "ok": exit_code == 0,
+                    "exit_code": exit_code,
+                    "status": status,
+                    "output": output[:8000],
+                    "duration_ms": duration_ms,
+                })
+                return
+
+            m = re.match(r"^/api/cron/(\d+)$", path)
+            if m:
+                job_id = int(m.group(1))
+                if method == "PUT":
+                    if not self.require_auth(write=True):
+                        return
+                    body = self.read_json()
+                    name = " ".join(str(body.get("name", "")).splitlines()).strip()[:80]
+                    if not name:
+                        raise ValueError("Job name is required.")
+                    schedule = validate_cron_schedule(str(body.get("schedule", "")))
+                    command = validate_cron_command(str(body.get("command", "")))
+                    enabled = 1 if body.get("enabled", True) else 0
+                    with db_connect() as conn:
+                        cur = conn.execute(
+                            "UPDATE cron_jobs SET name=?, schedule=?, command=?, enabled=? WHERE id=?",
+                            (name, schedule, command, enabled, job_id),
+                        )
+                        conn.commit()
+                        if cur.rowcount == 0:
+                            self.send_json({"error": "Cron job not found."}, 404)
+                            return
+                    synced, sync_err = sync_crontab()
+                    self.send_json({"ok": True, "synced": synced, "sync_warning": sync_err})
+                    return
+                if method == "DELETE":
+                    if not self.require_auth(write=True):
+                        return
+                    with db_connect() as conn:
+                        conn.execute("DELETE FROM cron_jobs WHERE id=?", (job_id,))
+                        conn.commit()
+                    synced, sync_err = sync_crontab()
+                    self.send_json({"ok": True, "synced": synced, "sync_warning": sync_err})
+                    return
 
             # ---------- SETTINGS / API KEY ----------
             if method == "GET" and path == "/api/settings/api-key":

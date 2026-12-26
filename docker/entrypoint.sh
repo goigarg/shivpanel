@@ -249,11 +249,12 @@ PHP_PID=""
 NGINX_PID=""
 MOX_PID=""
 PANEL_PID=""
+CROND_PID=""
 
 shutdown() {
   STOP=1
   log "Shutting down services..."
-  for pid in "${PANEL_PID}" "${MOX_PID}" "${NGINX_PID}" "${PHP_PID}" "${UNBOUND_PID}"; do
+  for pid in "${PANEL_PID}" "${CROND_PID}" "${MOX_PID}" "${NGINX_PID}" "${PHP_PID}" "${UNBOUND_PID}"; do
     if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
       kill -TERM "${pid}" 2>/dev/null || true
     fi
@@ -285,11 +286,18 @@ start_panel() {
   (cd "${PANEL_DIR}" && exec "${PYTHON_BIN}" "${PANEL_DIR}/app.py") &
   PANEL_PID=$!
 }
+start_crond() {
+  if command -v crond >/dev/null 2>&1; then
+    crond -f -l 8 &
+    CROND_PID=$!
+  fi
+}
 
 start_unbound
 start_php
 start_nginx
 start_mox
+start_crond
 start_panel
 
 log "All services started (single-domain safe: panel at /panel/)."
@@ -311,6 +319,10 @@ while [[ "${STOP}" -eq 0 ]]; do
   if ! kill -0 "${MOX_PID}" 2>/dev/null; then
     log "Restarting mox..."
     start_mox
+  fi
+  if [[ -n "${CROND_PID}" ]] && ! kill -0 "${CROND_PID}" 2>/dev/null; then
+    log "Restarting crond..."
+    start_crond
   fi
   if ! kill -0 "${PANEL_PID}" 2>/dev/null; then
     log "Restarting shivpanel..."
