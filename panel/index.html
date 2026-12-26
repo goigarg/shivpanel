@@ -385,19 +385,27 @@ async function renderSites() {
       </div>
       <div class="card">
         <div class="table-wrap"><table>
-          <thead><tr><th>Domain</th><th>Type</th><th>Root / Target</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Domain</th><th>Type</th><th>Root / Target</th><th>SSL</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
-            ${d.sites.length ? d.sites.map(s => `<tr>
+            ${d.sites.length ? d.sites.map(s => {
+              const st = s.ssl?.status || 'pending';
+              const days = s.ssl?.days_left;
+              const sslCls = st==='active'?'ok':(st==='expired'||st==='error'?'bad':'accent');
+              const sslLabel = st==='active' ? `TLS${days!=null?' · '+days+'d':''}` : (st==='expiring' ? `exp ${days}d` : st);
+              return `<tr>
               <td class="mono"><a href="https://${esc(s.domain)}/" target="_blank"><strong>${esc(s.domain)}</strong> ↗</a></td>
               <td><span class="pill accent">${esc(s.type)}</span></td>
               <td class="mono muted">${esc(s.type==='proxy'?s.proxy_url:s.root)}</td>
+              <td><button class="pill ${sslCls}" style="cursor:pointer" onclick="openSsl('${esc(s.domain)}')" title="Manage Let's Encrypt SSL">🔒 ${esc(sslLabel)}</button></td>
               <td><span class="pill ${s.enabled?'ok':'bad'}">${s.enabled?'active':'paused'}</span></td>
               <td class="btn-row">
+                <button class="btn sm" onclick="openSsl('${esc(s.domain)}')">SSL</button>
                 ${s.type==='proxy'?'':`<button class="btn sm" onclick="openFiles('${esc(s.domain)}','public')">Files</button>`}
                 <button class="btn sm" onclick="toggleSite('${esc(s.domain)}', ${!s.enabled})">${s.enabled?'Disable':'Enable'}</button>
                 <button class="btn sm danger" onclick="rmSite('${esc(s.domain)}')">Delete</button>
               </td>
-            </tr>`).join('') : '<tr><td colspan="5" class="muted">No websites yet. Add one above.</td></tr>'}
+            </tr>`;
+            }).join('') : '<tr><td colspan="6" class="muted">No websites yet. Add one above.</td></tr>'}
           </tbody>
         </table></div>
       </div>`;
@@ -421,6 +429,49 @@ async function rmSite(dom) {
   const delFiles = confirm('Also DELETE all files in /var/www/' + dom + ' ?');
   try { await api('/api/sites/' + encodeURIComponent(dom) + '?delete_files=' + (delFiles?'1':'0'), { method:'DELETE' }); toast('Deleted ' + dom); renderSites(); }
   catch (err) { toast(err.message, 'err'); }
+}
+
+async function openSsl(dom, trigger = false) {
+  openModal("Let's Encrypt SSL — " + dom, `<div class="muted">${trigger ? 'Contacting Mox ACME / checking TLS…' : 'Checking certificate & DNS…'}</div>`);
+  try {
+    const d = trigger
+      ? await api('/api/sites/' + encodeURIComponent(dom) + '/ssl/check', { method: 'POST' })
+      : await api('/api/sites/' + encodeURIComponent(dom) + '/ssl');
+    const ssl = d.ssl || {};
+    const dns = d.dns || {};
+    const acme = d.acme || {};
+    const st = ssl.status || 'pending';
+    const cls = st==='active'?'ok':(st==='expired'||st==='error'?'bad':'accent');
+    const dnsPill = dns.points_here
+      ? '<span class="pill ok">DNS points here</span>'
+      : '<span class="pill bad">DNS not pointing to ' + esc(dns.expected_ip || 'this server') + '</span>';
+    document.getElementById('modalBody').innerHTML = `
+      <div class="btn-row" style="margin-bottom:.9rem">
+        <span class="pill ${cls}">Certificate: ${esc(st)}${ssl.days_left!=null?' ('+ssl.days_left+'d left)':''}</span>
+        ${dnsPill}
+        <span class="pill ${acme.enabled && acme.webserver_https?'ok':'bad'}">Mox ACME: ${acme.enabled && acme.webserver_https?'enabled':'disabled'}</span>
+      </div>
+      <div class="table-wrap"><table><tbody>
+        <tr><th style="width:160px">Issuer</th><td class="mono">${esc(ssl.issuer || '—')}</td></tr>
+        <tr><th>Valid Until</th><td class="mono">${esc(ssl.not_after || 'Not issued yet')}</td></tr>
+        <tr><th>SANs</th><td class="mono">${esc((ssl.sans || []).join(', ') || '—')}</td></tr>
+        <tr><th>Source</th><td class="mono muted">${esc(ssl.source || 'none')}</td></tr>
+        <tr><th>Resolved IPs</th><td class="mono">${esc((dns.ips || []).join(', ') || dns.error || 'none')}</td></tr>
+        <tr><th>ACME Provider</th><td class="mono muted">${esc(acme.provider || '—')} · ${esc(acme.contact_email || '—')}</td></tr>
+      </tbody></table></div>
+      ${ssl.error ? `<pre class="box" style="margin-top:.75rem;color:var(--err)">${esc(ssl.error)}</pre>` : ''}
+      <p class="muted" style="font-size:12px;margin:.85rem 0">Mox automatically issues and renews Let's Encrypt certificates over ports <code>80</code>/<code>443</code> once the domain's DNS <code>A</code> record points to <code>${esc(dns.expected_ip)}</code> (DNS-only in Cloudflare).</p>
+      <div class="btn-row">
+        <button class="btn primary" onclick="openSsl('${esc(dom)}', true)">Check / Issue Certificate</button>
+        <a class="btn" href="https://${esc(dom)}/" target="_blank">Open HTTPS ↗</a>
+      </div>`;
+    if (trigger) {
+      toast(st==='active' ? 'SSL certificate is active for ' + dom : 'SSL status: ' + st, st==='active' ? 'ok' : 'err');
+      renderSites();
+    }
+  } catch (err) {
+    document.getElementById('modalBody').innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`;
+  }
 }
 
 async function openFiles(dom, rel = 'public') {

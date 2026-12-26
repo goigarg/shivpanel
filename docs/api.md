@@ -71,6 +71,8 @@ Only `localhost` is reserved by default (so single-domain setups can host a webs
 | `GET` | `/api/sites` | — | List configured websites |
 | `POST` | `/api/sites` | `{"domain": "app.example.com", "type": "php"\|"static"\|"proxy", "proxy_url": "..."}` | Create or update a website and sync Nginx + Mox |
 | `POST` | `/api/sites/{domain}/toggle` | `{"enabled": false}` | Enable or disable a website |
+| `GET` | `/api/sites/{domain}/ssl` | — | Live Let's Encrypt certificate status, DNS readiness, and Mox ACME config |
+| `POST` | `/api/sites/{domain}/ssl/check` | — | Trigger Mox on-demand ACME issuance/renewal via SNI handshake and return updated status |
 | `DELETE` | `/api/sites/{domain}` | `?delete_files=0\|1` | Remove website (optionally deleting `/var/www/<domain>`) |
 | `GET` | `/api/sites/{domain}/files` | `?path=public` | List directory entries inside `/var/www/<domain>` |
 | `GET` | `/api/sites/{domain}/file` | `?path=public/index.php` | Read a text file (max 2 MB) |

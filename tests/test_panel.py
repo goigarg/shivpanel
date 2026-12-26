@@ -203,6 +203,53 @@ class ShivPanelTests(unittest.TestCase):
         self.assertIn("0 1 * * * /usr/local/bin/user-job", cleared)
         self.assertNotIn("SHIVPANEL_CRON_START", cleared)
 
+    def test_parse_mox_acme_and_ssl_cert_info(self) -> None:
+        conf_dir = self.base / "mox" / "config"
+        conf_dir.mkdir(parents=True, exist_ok=True)
+        (conf_dir / "mox.conf").write_text(
+            "ACME:\n"
+            "\tletsencrypt:\n"
+            "\t\tDirectoryURL: https://acme-v02.api.letsencrypt.org/directory\n"
+            "\t\tContactEmail: admin@example.test\n"
+            "\t\tIssuerDomainName: letsencrypt.org\n"
+            "Listeners:\n"
+            "\tpublic:\n"
+            "\t\tWebserverHTTPS:\n"
+            "\t\t\tEnabled: true\n",
+            encoding="utf-8",
+        )
+        acme = self.app.parse_mox_acme()
+        self.assertTrue(acme["enabled"])
+        self.assertEqual(acme["provider"], "letsencrypt")
+        self.assertEqual(acme["contact_email"], "admin@example.test")
+        self.assertTrue(acme["webserver_https"])
+
+        # No cached cert -> pending
+        pending = self.app.inspect_site_ssl("site.example.test", live=False)
+        self.assertEqual(pending["status"], "pending")
+
+        # Generate a self-signed cert in temp ACME cache and verify parsing
+        import subprocess
+        acme_dir = self.base / "mox" / "data" / "acme" / "letsencrypt"
+        acme_dir.mkdir(parents=True, exist_ok=True)
+        cert_file = acme_dir / "site.example.test"
+        key_file = self.base / "tmp.key"
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", str(key_file), "-out", str(cert_file),
+                "-days", "60", "-subj", "/CN=site.example.test",
+                "-addext", "subjectAltName=DNS:site.example.test",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        info = self.app.inspect_site_ssl("site.example.test", live=False)
+        self.assertEqual(info["status"], "active")
+        self.assertEqual(info["source"], "cache")
+        self.assertIn("site.example.test", info["sans"])
+        self.assertGreaterEqual(info["days_left"], 58)
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

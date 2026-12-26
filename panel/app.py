@@ -14,12 +14,15 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -532,6 +535,280 @@ def get_system_stats() -> dict:
         "load": [round(load1, 2), round(load5, 2), round(load15, 2)],
         "uptime": int(uptime_s),
         "services": services,
+    }
+
+
+def parse_mox_acme() -> dict:
+    """Parse ACME provider summary from Mox's mox.conf."""
+    info = {
+        "enabled": False,
+        "provider": "",
+        "directory_url": "",
+        "contact_email": "",
+        "issuer_domain": "",
+        "webserver_https": False,
+    }
+    mox_conf = MOX_DIR / "config" / "mox.conf"
+    if not mox_conf.exists():
+        return info
+    in_acme = False
+    in_web_https = False
+    for raw in mox_conf.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip("\t"))
+        stripped = raw.strip()
+        if indent == 0:
+            in_acme = stripped == "ACME:"
+            in_web_https = False
+            continue
+        if in_acme:
+            if indent == 1 and stripped.endswith(":") and not info["provider"]:
+                info["provider"] = stripped[:-1].strip()
+                info["enabled"] = True
+            elif indent == 2 and info["provider"]:
+                if stripped.startswith("DirectoryURL:"):
+                    info["directory_url"] = stripped.split(":", 1)[1].strip()
+                elif stripped.startswith("ContactEmail:"):
+                    info["contact_email"] = stripped.split(":", 1)[1].strip()
+                elif stripped.startswith("IssuerDomainName:"):
+                    info["issuer_domain"] = stripped.split(":", 1)[1].strip()
+        if stripped == "WebserverHTTPS:":
+            in_web_https = True
+        elif in_web_https and stripped.startswith("Enabled:"):
+            info["webserver_https"] = stripped.split(":", 1)[1].strip().lower() == "true"
+            in_web_https = False
+    return info
+
+
+def parse_x509_info(cert_bytes: bytes, form: str = "DER") -> dict:
+    """Parse X.509 certificate metadata using openssl CLI."""
+    # Pass bytes directly via subprocess.run so DER works cleanly without temp files
+    try:
+        proc = subprocess.run(
+            ["openssl", "x509", "-inform", form, "-noout", "-subject", "-issuer", "-dates", "-ext", "subjectAltName"],
+            input=cert_bytes,
+            capture_output=True,
+            timeout=5,
+        )
+        code = proc.returncode
+        out = proc.stdout.decode("utf-8", errors="replace")
+        err = proc.stderr.decode("utf-8", errors="replace")
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
+    if code != 0:
+        return {"status": "error", "error": err.strip() or "Failed to parse certificate."}
+
+    subject = issuer = not_before_raw = not_after_raw = ""
+    sans: list[str] = []
+    for line in out.splitlines():
+        ls = line.strip()
+        if ls.startswith("subject="):
+            subject = ls[8:].strip()
+        elif ls.startswith("issuer="):
+            issuer = ls[7:].strip()
+        elif ls.startswith("notBefore="):
+            not_before_raw = ls[10:].strip()
+        elif ls.startswith("notAfter="):
+            not_after_raw = ls[9:].strip()
+        elif "DNS:" in ls:
+            for item in ls.split(","):
+                item = item.strip()
+                if item.startswith("DNS:"):
+                    sans.append(item[4:])
+
+    not_before = not_after = ""
+    days_left: int | None = None
+    status = "active"
+    now = datetime.now(timezone.utc)
+    for raw_val, target in ((not_before_raw, "before"), (not_after_raw, "after")):
+        if not raw_val:
+            continue
+        try:
+            dt = datetime.strptime(" ".join(raw_val.split()), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+            iso = dt.strftime("%Y-%m-%d %H:%M UTC")
+            if target == "before":
+                not_before = iso
+            else:
+                not_after = iso
+                days_left = (dt - now).days
+        except Exception:
+            if target == "before":
+                not_before = raw_val
+            else:
+                not_after = raw_val
+
+    if days_left is not None:
+        if days_left < 0:
+            status = "expired"
+        elif days_left < 15:
+            status = "expiring"
+
+    # Extract concise issuer organization or CN for display
+    issuer_short = issuer
+    m_org = re.search(r"O\s*=\s*([^,/]+)", issuer)
+    m_cn = re.search(r"CN\s*=\s*([^,/]+)", issuer)
+    if m_org:
+        issuer_short = m_org.group(1).strip()
+    elif m_cn:
+        issuer_short = m_cn.group(1).strip()
+
+    return {
+        "status": status,
+        "issuer": issuer_short,
+        "issuer_full": issuer,
+        "subject": subject,
+        "not_before": not_before,
+        "not_after": not_after,
+        "days_left": days_left,
+        "sans": sans,
+    }
+
+
+def _find_cached_acme_cert(domain: str) -> bytes | None:
+    acme_dir = MOX_DIR / "data" / "acme"
+    if not acme_dir.exists():
+        return None
+    dom = domain.lower()
+    candidates = [
+        p for p in acme_dir.rglob("*")
+        if p.is_file() and (p.name.lower() == dom or p.name.lower().startswith(dom + "+") or p.name.lower() == f"{dom}.pem")
+    ]
+    for p in candidates:
+        try:
+            data = p.read_bytes()
+            if b"BEGIN CERTIFICATE" in data:
+                return data
+        except Exception:
+            continue
+    return None
+
+
+def _mox_public_https_ips() -> list[str]:
+    """Read listener IPs with WebserverHTTPS enabled from mox.conf (Mox binds public IP, not 127.0.0.1)."""
+    mox_conf = MOX_DIR / "config" / "mox.conf"
+    if not mox_conf.exists():
+        return ["127.0.0.1"]
+    ips: list[str] = []
+    in_listeners = False
+    cur_ips: list[str] = []
+    in_ips = False
+    in_https = False
+    cur_https = False
+
+    def flush() -> None:
+        nonlocal cur_ips, cur_https
+        if cur_https:
+            for ip in cur_ips:
+                if ip not in ips:
+                    ips.append(ip)
+        cur_ips = []
+        cur_https = False
+
+    for raw in mox_conf.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip("\t"))
+        stripped = raw.strip()
+        if indent == 0:
+            if in_listeners:
+                flush()
+            in_listeners = stripped == "Listeners:"
+            in_ips = in_https = False
+            continue
+        if not in_listeners:
+            continue
+        if indent == 1 and stripped.endswith(":"):
+            flush()
+            in_ips = in_https = False
+        elif indent == 2:
+            in_ips = stripped == "IPs:"
+            in_https = stripped == "WebserverHTTPS:"
+        elif indent == 3:
+            if in_ips and stripped.startswith("- "):
+                ip = stripped[2:].strip()
+                if ip == "0.0.0.0":
+                    ip = "127.0.0.1"
+                elif ip == "::":
+                    ip = "::1"
+                cur_ips.append(ip)
+            elif in_https and stripped.startswith("Enabled:"):
+                cur_https = stripped.split(":", 1)[1].strip().lower() == "true"
+    if in_listeners:
+        flush()
+    if "127.0.0.1" not in ips:
+        ips.append("127.0.0.1")
+    return ips
+
+
+def inspect_site_ssl(domain: str, live: bool = False, timeout: float = 4.0) -> dict:
+    """Inspect a website's TLS certificate from Mox ACME cache or live Mox HTTPS listener."""
+    if live:
+        last_err = ""
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        for target_ip in _mox_public_https_ips():
+            try:
+                with socket.create_connection((target_ip, 443), timeout=timeout) as sock:
+                    with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
+                        der = ssock.getpeercert(binary_form=True)
+                        if der:
+                            info = parse_x509_info(der, form="DER")
+                            info["source"] = "live"
+                            return info
+            except Exception as e:
+                if not last_err or not isinstance(e, ConnectionRefusedError):
+                    last_err = str(e)
+        cached = _find_cached_acme_cert(domain)
+        if cached:
+            info = parse_x509_info(cached, form="PEM")
+            info["source"] = "cache"
+            return info
+        return {
+            "status": "pending",
+            "source": "none",
+            "days_left": None,
+            "issuer": "",
+            "not_after": "",
+            "sans": [],
+            "error": last_err,
+        }
+
+    cached = _find_cached_acme_cert(domain)
+    if cached:
+        info = parse_x509_info(cached, form="PEM")
+        info["source"] = "cache"
+        return info
+    return {
+        "status": "pending",
+        "source": "none",
+        "days_left": None,
+        "issuer": "",
+        "not_after": "",
+        "sans": [],
+    }
+
+
+def check_domain_dns(domain: str) -> dict:
+    server_ip = str(CFG.get("server_ip", "")).strip()
+    ips: list[str] = []
+    error = ""
+    try:
+        infos = socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
+        seen: set[str] = set()
+        for info in infos:
+            ip = info[4][0]
+            if ip not in seen:
+                seen.add(ip)
+                ips.append(ip)
+    except Exception as e:
+        error = str(e)
+    return {
+        "ips": ips,
+        "expected_ip": server_ip,
+        "points_here": bool(server_ip and server_ip in ips),
+        "error": error,
     }
 
 
@@ -1201,7 +1478,42 @@ class PanelHandler(BaseHTTPRequestHandler):
                     rows = conn.execute(
                         "SELECT domain, type, root, proxy_url, enabled, created_at FROM sites ORDER BY domain"
                     ).fetchall()
-                self.send_json({"sites": [dict(r) for r in rows]})
+                sites = []
+                for r in rows:
+                    item = dict(r)
+                    cert = inspect_site_ssl(item["domain"], live=False)
+                    item["ssl"] = {"status": cert.get("status", "pending"), "days_left": cert.get("days_left")}
+                    sites.append(item)
+                self.send_json({"sites": sites})
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/ssl$", path)
+            if method == "GET" and m:
+                if not self.require_auth():
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                self.send_json({
+                    "domain": domain,
+                    "ssl": inspect_site_ssl(domain, live=True, timeout=4.0),
+                    "dns": check_domain_dns(domain),
+                    "acme": parse_mox_acme(),
+                })
+                return
+
+            m = re.match(r"^/api/sites/([^/]+)/ssl/check$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                domain = validate_domain(urllib.parse.unquote(m.group(1)))
+                # Connecting with SNI triggers Mox's on-demand ACME issuance/renewal when DNS points here.
+                cert = inspect_site_ssl(domain, live=True, timeout=15.0)
+                self.send_json({
+                    "ok": cert.get("status") in ("active", "expiring"),
+                    "domain": domain,
+                    "ssl": cert,
+                    "dns": check_domain_dns(domain),
+                    "acme": parse_mox_acme(),
+                })
                 return
 
             if method == "POST" and path == "/api/sites":
