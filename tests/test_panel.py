@@ -250,6 +250,39 @@ class ShivPanelTests(unittest.TestCase):
         self.assertIn("site.example.test", info["sans"])
         self.assertGreaterEqual(info["days_left"], 58)
 
+    def test_detect_mox_mail_host_fallback(self) -> None:
+        mox_conf_dir = self.base / "mox" / "config"
+        mox_conf_dir.mkdir(parents=True, exist_ok=True)
+        (mox_conf_dir / "domains.conf").write_text(
+            "WebHandlers:\n"
+            "\t-\n"
+            "\t\tLogName: sp-core-admin\n"
+            "\t\tDomain: mail.detected.test\n"
+            "\t\tPathRegexp: ^/admin/\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(self.app._detect_mox_mail_host(self.base / "mox"), "mail.detected.test")
+        app = _load_app(self.base, {"mail_host": "localhost"})
+        self.assertEqual(app.CFG["mail_host"], "mail.detected.test")
+
+    def test_resolve_server_ip_prefers_mox_global_ip(self) -> None:
+        mox_conf_dir = self.base / "mox" / "config"
+        mox_conf_dir.mkdir(parents=True, exist_ok=True)
+        (mox_conf_dir / "mox.conf").write_text(
+            "Listeners:\n"
+            "\tinternal:\n"
+            "\t\tIPs:\n"
+            "\t\t\t- 127.0.0.1\n"
+            "\tpublic:\n"
+            "\t\tIPs:\n"
+            "\t\t\t- 1.1.1.1\n"
+            "\t\tWebserverHTTPS:\n"
+            "\t\t\tEnabled: true\n",
+            encoding="utf-8",
+        )
+        app = _load_app(self.base, {"server_ip": "127.0.0.1"})
+        self.assertEqual(app.resolve_server_ip(), "1.1.1.1")
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

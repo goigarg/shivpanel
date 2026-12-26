@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,11 +63,37 @@ DEFAULT_CONFIG = {
 }
 
 
+def _detect_mox_mail_host(mox_dir: Path) -> str:
+    """Auto-detect mail hostname from Mox configs if config.json omitted it or left 'localhost'."""
+    domains_conf = mox_dir / "config" / "domains.conf"
+    if domains_conf.exists():
+        text = domains_conf.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r"LogName:\s*sp-core-(?:admin|webmail)\s*\n\s*Domain:\s*([^\s#]+)", text)
+        if m:
+            return m.group(1).strip().lower()
+        m = re.search(r"ClientSettingsDomain:\s*([^\s#]+)", text)
+        if m:
+            return m.group(1).strip().lower()
+    mox_conf = mox_dir / "config" / "mox.conf"
+    if mox_conf.exists():
+        text = mox_conf.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r"^Hostname:\s*([^\s#]+)", text, flags=re.MULTILINE)
+        if m:
+            return m.group(1).strip().lower()
+    return ""
+
+
 def load_config() -> dict:
     cfg = dict(DEFAULT_CONFIG)
     if CONFIG_FILE.exists():
         loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         cfg.update(loaded)
+    mox_dir = Path(str(cfg.get("mox_dir") or "/home/mox"))
+    mail_host = str(cfg.get("mail_host", "")).strip().lower()
+    if not mail_host or mail_host in ("localhost", "127.0.0.1"):
+        detected = _detect_mox_mail_host(mox_dir)
+        if detected:
+            cfg["mail_host"] = detected
     reserved = {d.strip().lower() for d in cfg.get("reserved_domains", []) if d}
     reserved.add("localhost")
     cfg["reserved_domains"] = sorted(reserved)
@@ -790,8 +818,46 @@ def inspect_site_ssl(domain: str, live: bool = False, timeout: float = 4.0) -> d
     }
 
 
+_SERVER_IP_CACHE: tuple[float, str] = (0.0, "")
+
+
+def _is_global_ip(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
+
+
+def resolve_server_ip() -> str:
+    """Return configured server_ip, or auto-detect the public IP from Mox or api.ipify.org."""
+    global _SERVER_IP_CACHE
+    configured = str(CFG.get("server_ip", "")).strip()
+    if configured and configured not in ("127.0.0.1", "::1", "0.0.0.0"):
+        return configured
+    # Prefer a public IP directly from Mox's WebserverHTTPS listener (no external call)
+    for ip in _mox_public_https_ips():
+        if _is_global_ip(ip):
+            return ip
+    now = time.time()
+    cached_ts, cached_ip = _SERVER_IP_CACHE
+    if cached_ip and (now - cached_ts) < 3600:
+        return cached_ip
+    try:
+        with urllib.request.urlopen("https://api.ipify.org", timeout=3) as resp:
+            ip = resp.read().decode("utf-8").strip()
+            if _is_global_ip(ip):
+                _SERVER_IP_CACHE = (now, ip)
+                return ip
+    except Exception:
+        pass
+    for ip in _mox_public_https_ips():
+        if ip not in ("127.0.0.1", "::1", "0.0.0.0"):
+            return ip
+    return configured or "127.0.0.1"
+
+
 def check_domain_dns(domain: str) -> dict:
-    server_ip = str(CFG.get("server_ip", "")).strip()
+    server_ip = resolve_server_ip()
     ips: list[str] = []
     error = ""
     try:
@@ -1264,7 +1330,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "panel_name": CFG["panel_name"],
                     "panel_domain": CFG["panel_domain"],
                     "mail_host": CFG["mail_host"],
-                    "server_ip": CFG["server_ip"],
+                    "server_ip": resolve_server_ip(),
                     "php_version": PHP_VER,
                     "db_dir": str(DB_DIR),
                     "nginx_port": NGINX_INTERNAL_PORT,
