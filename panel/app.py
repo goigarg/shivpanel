@@ -24,6 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+APP_VERSION = "1.2.1"
 BASE_DIR = Path(os.environ.get("SHIVPANEL_BASE_DIR", "/opt/shivpanel"))
 CONFIG_FILE = BASE_DIR / "config.json"
 DATA_DIR = BASE_DIR / "data"
@@ -739,7 +740,7 @@ header('Content-Type: text/html; charset=utf-8');
 
 
 class PanelHandler(BaseHTTPRequestHandler):
-    server_version = "ShivPanel/1.1"
+    server_version = f"ShivPanel/{APP_VERSION}"
 
     def log_message(self, format: str, *args) -> None:
         sys.stderr.write(f"[{self.log_date_time_string()}] {self.client_ip()} {format % args}\n")
@@ -838,6 +839,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     "db_dir": str(DB_DIR),
                     "nginx_port": NGINX_INTERNAL_PORT,
                     "web_user": WEB_USER,
+                    "version": APP_VERSION,
                 })
                 return
 

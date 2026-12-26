@@ -157,6 +157,10 @@ class ShivPanelTests(unittest.TestCase):
         self.assertIsNone(key1)
         self.assertTrue((self.base / "data" / "panel.db").exists())
 
+    def test_app_version_exposed_and_synced(self) -> None:
+        self.assertRegex(self.app.APP_VERSION, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(self.app.PanelHandler.server_version, f"ShivPanel/{self.app.APP_VERSION}")
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

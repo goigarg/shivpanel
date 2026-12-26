@@ -37,7 +37,7 @@ Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, 
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/config` | None | Public display config (`panel_name`, `panel_domain`, `mail_host`, `server_ip`, `php_version`, `db_dir`, `nginx_port`) |
+| `GET` | `/api/config` | None | Public display config (`panel_name`, `panel_domain`, `mail_host`, `server_ip`, `php_version`, `db_dir`, `nginx_port`, `web_user`, `version`) |
 | `POST` | `/api/login` | None | Authenticate with `{"password": "..."}`. Rate-limited to 10 failures / 5 min per IP |
 | `POST` | `/api/logout` | None | Clear the session cookie |
 | `GET` | `/api/me` | None | Returns `{"authenticated": bool, "mode": "api"\|"cookie"\|""}` |

@@ -74,9 +74,10 @@ pre.box { background: var(--surface-2); border: 1px solid var(--border); border-
 .modal-card { width: 100%; max-width: 780px; max-height: 90vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.35rem 1.5rem; box-shadow: 0 24px 64px rgba(0,0,0,.45); }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .85rem; }
 .modal-head h3 { margin: 0; font-size: 1.1rem; }
-#toast { position: fixed; bottom: 1.25rem; right: 1.25rem; background: var(--surface); border: 1px solid var(--border); padding: .7rem 1rem; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.35); display: none; z-index: 80; max-width: 380px; font-weight: 500; }
+#toast { position: fixed; bottom: 2.15rem; right: 1.25rem; background: var(--surface); border: 1px solid var(--border); padding: .7rem 1rem; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.35); display: none; z-index: 80; max-width: 380px; font-weight: 500; }
 #toast.ok { border-color: rgba(34,197,94,.5); color: var(--ok); }
 #toast.err { border-color: rgba(239,68,68,.5); color: var(--err); }
+#versionBadge { position: fixed; bottom: .55rem; right: .9rem; font-size: 11px; color: var(--muted); opacity: .7; pointer-events: none; z-index: 40; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; user-select: none; }
 @media (max-width: 760px) {
   #appView { grid-template-columns: 1fr; }
   aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -129,9 +130,10 @@ pre.box { background: var(--surface-2); border: 1px solid var(--border); border-
 </div>
 
 <div id="toast"></div>
+<div id="versionBadge"></div>
 
 <script>
-let CFG = { panel_name:'ShivPanel', panel_domain:location.hostname, mail_host:location.hostname, server_ip:'127.0.0.1', php_version:'8.3', db_dir:'/srv/databases', nginx_port:8088, web_user:'www-data' };
+let CFG = { panel_name:'ShivPanel', panel_domain:location.hostname, mail_host:location.hostname, server_ip:'127.0.0.1', php_version:'8.3', db_dir:'/srv/databases', nginx_port:8088, web_user:'www-data', version:'' };
 let currentTab = 'overview';
 
 const api = async (path, opts = {}) => {
@@ -622,6 +624,7 @@ async function changePanelPw(e) {
     document.getElementById('sideBrand').textContent = CFG.panel_name;
     document.getElementById('linkAdmin').href = `https://${CFG.mail_host}/admin/`;
     document.getElementById('linkWebmail').href = `https://${CFG.mail_host}/webmail/`;
+    document.getElementById('versionBadge').textContent = CFG.version ? 'v' + CFG.version : '';
   } catch {}
   api('/api/me').then(r => r.authenticated ? showApp() : showLogin()).catch(() => showLogin());
 })();
