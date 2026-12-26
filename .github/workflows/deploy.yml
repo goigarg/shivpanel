@@ -1,0 +1,121 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "panel/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required deploy secrets
+        id: check_secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [[ -z "${VPS_HOST}" || -z "${VPS_USER}" || -z "${VPS_SSH_KEY}" ]]; then
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+              echo "::error::Missing required secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY"
+              exit 1
+            fi
+            echo "::notice::Skipping deploy (configure VPS_HOST, VPS_USER, VPS_SSH_KEY secrets to enable)."
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ready=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Checkout repository
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Configure SSH client
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p "${HOME}/.ssh"
+          chmod 700 "${HOME}/.ssh"
+          printf '%s\n' "${VPS_SSH_KEY}" > "${HOME}/.ssh/deploy_key"
+          chmod 600 "${HOME}/.ssh/deploy_key"
+
+          PORT="${VPS_PORT:-22}"
+          if [[ -n "${VPS_KNOWN_HOSTS}" ]]; then
+            printf '%s\n' "${VPS_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
+          else
+            ssh-keyscan -p "${PORT}" -H "${VPS_HOST}" > "${HOME}/.ssh/known_hosts" 2>/dev/null || true
+          fi
+          chmod 644 "${HOME}/.ssh/known_hosts"
+
+      - name: Deploy panel files and restart ShivPanel
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          PANEL_DIR: ${{ secrets.PANEL_DIR }}
+          PANEL_PORT: ${{ secrets.PANEL_PORT }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          PORT="${VPS_PORT:-22}"
+          TARGET_DIR="${PANEL_DIR:-/opt/shivpanel}"
+          PORT_CHECK="${PANEL_PORT:-8090}"
+          HOST_KEY_OPT="accept-new"
+          if [[ -n "${VPS_KNOWN_HOSTS}" ]]; then
+            HOST_KEY_OPT="yes"
+          fi
+          SSH_OPTS=(-i "${HOME}/.ssh/deploy_key" -p "${PORT}" -o "StrictHostKeyChecking=${HOST_KEY_OPT}" -o "BatchMode=yes")
+          SCP_OPTS=(-i "${HOME}/.ssh/deploy_key" -P "${PORT}" -o "StrictHostKeyChecking=${HOST_KEY_OPT}" -o "BatchMode=yes")
+
+          # Upload to staging files first so a failed transfer never breaks the running panel
+          scp "${SCP_OPTS[@]}" panel/app.py panel/index.html "${VPS_USER}@${VPS_HOST}:/tmp/"
+
+          ssh "${SSH_OPTS[@]}" "${VPS_USER}@${VPS_HOST}" \
+            "TARGET_DIR='${TARGET_DIR}' PANEL_PORT='${PORT_CHECK}' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          [[ -d "${TARGET_DIR}" ]] || { echo "Target directory ${TARGET_DIR} not found. Run install.sh first."; exit 1; }
+
+          # Validate syntax before swapping in place
+          python3 -m py_compile /tmp/app.py
+
+          install -m 755 /tmp/app.py "${TARGET_DIR}/app.py"
+          install -m 644 /tmp/index.html "${TARGET_DIR}/index.html"
+          rm -f /tmp/app.py /tmp/index.html
+
+          # Restart ShivPanel cleanly (preserves config.json, panel.db, Mox, sites, and SQLite DBs)
+          if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+            systemctl restart shivpanel
+            sleep 1
+            systemctl is-active --quiet shivpanel
+          elif command -v rc-service >/dev/null 2>&1; then
+            rc-service shivpanel restart
+            sleep 1
+            rc-service shivpanel status >/dev/null
+          else
+            echo "Warning: unknown init system; please restart ShivPanel manually."
+          fi
+
+          # Post-deploy health check
+          curl -fsS --max-time 5 "http://127.0.0.1:${PANEL_PORT}/api/config" >/dev/null
+          echo "Deploy succeeded and health check passed."
+          REMOTE
+
+      - name: Clean up SSH key
+        if: always()
+        run: rm -f "${HOME}/.ssh/deploy_key" "${HOME}/.ssh/known_hosts"

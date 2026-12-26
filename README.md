@@ -195,6 +195,7 @@ ShivPanel/
 │   └── test_panel.py          # Zero-dependency unittest suite
 ├── .github/
 │   ├── workflows/ci.yml       # ShellCheck, Compose check, Docker build, py_compile, tests
+│   ├── workflows/deploy.yml   # Optional SSH auto-deploy to native VPS install via Secrets
 │   ├── ISSUE_TEMPLATE/        # Bug report & feature request forms
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── CHANGELOG.md
@@ -229,6 +230,24 @@ journalctl -u mox -n 50 --no-pager
 sudo nginx -t
 cd /home/mox && ./mox config test
 ```
+
+## Auto-Deploy with GitHub Actions
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) deploys `panel/app.py` and `panel/index.html` to an existing native install (`/opt/shivpanel`) over SSH using a dedicated deploy key—preserving `config.json`, `panel.db`, Mox configs, websites, and SQLite databases. It never stores your server IP or keys in the repo.
+
+Add these secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Required | Description |
+| --- | --- | --- |
+| `VPS_HOST` | Yes | Server IP or hostname |
+| `VPS_USER` | Yes | SSH user (e.g. `root` or deploy user) |
+| `VPS_SSH_KEY` | Yes | Private Ed25519 key dedicated to GitHub Actions |
+| `VPS_PORT` | No | SSH port (default `22`) |
+| `VPS_KNOWN_HOSTS` | No | Output of `ssh-keyscan -H <host>` for strict host-key verification |
+| `PANEL_DIR` | No | Install directory (default `/opt/shivpanel`) |
+| `PANEL_PORT` | No | Internal panel port for health check (default `8090`) |
+
+If the required secrets are not set, pushes skip deployment cleanly. You can also trigger a deploy manually from the **Actions → Deploy → Run workflow** button.
 
 ## Local Checks (Development)
 
