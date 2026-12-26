@@ -13,6 +13,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable inline Nginx FastCGI directives (replaces Debian-only `snippets/fastcgi-php.conf`) and automatic `conf.d` vhost handling.
 - SELinux configuration (`httpd_can_network_connect` and file context labeling when `semanage` is available) for enforcing RHEL/Fedora systems.
 - Unit tests for `sites-available`/`sites-enabled` vs `conf.d` vhost syncing, portable FastCGI rendering, and `systemd`/`OpenRC` service helpers.
+- Alpine Linux Docker lite build (`Dockerfile`, `docker-compose.yml`, `.dockerignore`, `docker/entrypoint.sh`, and `install.sh --docker`) with `init_system: "docker"` process monitoring/reloading in `panel/app.py`.
+- GitHub UI screenshots under `docs/screenshots/` (`overview.png`, `mail.png`, `websites.png`, `sqlite.png`) embedded in `README.md`.
+- CI validation for `docker/entrypoint.sh`, `docker-compose.yml`, and Alpine Docker image builds.
 
 ### Changed
 - **Single-domain support**: removed the `^/$` → `/panel/` redirect from `install.sh`, stopped auto-reserving `panel_domain` and `mail_host` in `panel/app.py` and `config.json` (only `localhost` is reserved by default), updated `Panel URL` summary to `https://<panel_domain>/panel/`, and updated `sync_nginx_and_mox()` to insert `SHIVPANEL_SITES_START`…`SHIVPANEL_SITES_END` at the end of `WebHandlers:` so core `/panel/`, `/admin/`, and `/webmail/` handlers always match first.

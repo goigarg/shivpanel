@@ -29,15 +29,17 @@ DB_DIR="${DB_DIR:-/srv/databases}"
 WEB_ROOT="${WEB_ROOT:-/var/www}"
 PANEL_DIR="${PANEL_DIR:-/opt/shivpanel}"
 NON_INTERACTIVE=0
+USE_DOCKER=0
 
 usage() {
   cat <<EOF
 Usage: sudo bash install.sh [options]
 
 Options:
+  --docker                 Install the lite Alpine Linux Docker build (Docker Compose)
   --mail-domain DOMAIN     Primary mail domain (e.g. example.com)
   --mail-host HOST         Mail server hostname (e.g. mail.example.com)
-  --panel-domain HOST      Panel hostname (e.g. srv1.example.com)
+  --panel-domain HOST      Panel hostname (e.g. example.com or srv1.example.com)
   --admin-email EMAIL      Initial Mox email account (e.g. admin@example.com)
   --panel-password PASS    Panel admin password (auto-generated if empty)
   --server-ip IP           Public IPv4 address (auto-detected if empty)
@@ -52,6 +54,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --docker) USE_DOCKER=1; shift ;;
     --mail-domain) MAIL_DOMAIN="$2"; shift 2 ;;
     --mail-host) MAIL_HOST="$2"; shift 2 ;;
     --panel-domain) PANEL_DOMAIN="$2"; shift 2 ;;
@@ -70,7 +73,9 @@ log()  { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[ERROR]\033[0m %s\n' "$*" >&2; exit 1; }
 
-[[ "${EUID}" -eq 0 ]] || die "Run as root: sudo bash install.sh"
+if [[ "${USE_DOCKER}" -eq 0 ]]; then
+  [[ "${EUID}" -eq 0 ]] || die "Run as root: sudo bash install.sh (or use --docker)"
+fi
 
 # ---------- Detect OS, package manager, init system, architecture ----------
 OS_ID="unknown"
@@ -82,34 +87,36 @@ if [[ -f /etc/os-release ]]; then
   OS_PRETTY="${PRETTY_NAME:-$OS_ID}"
 fi
 
-if command -v apt-get >/dev/null 2>&1; then
-  PKG_MGR="apt-get"
-  DISTRO_FAMILY="debian"
-elif command -v dnf >/dev/null 2>&1; then
-  PKG_MGR="dnf"
-  DISTRO_FAMILY="rhel"
-elif command -v yum >/dev/null 2>&1; then
-  PKG_MGR="yum"
-  DISTRO_FAMILY="rhel"
-elif command -v pacman >/dev/null 2>&1; then
-  PKG_MGR="pacman"
-  DISTRO_FAMILY="arch"
-elif command -v zypper >/dev/null 2>&1; then
-  PKG_MGR="zypper"
-  DISTRO_FAMILY="suse"
-elif command -v apk >/dev/null 2>&1; then
-  PKG_MGR="apk"
-  DISTRO_FAMILY="alpine"
-else
-  die "Unsupported distribution (${OS_PRETTY}). No supported package manager found (apt-get, dnf, yum, pacman, zypper, apk)."
-fi
+if [[ "${USE_DOCKER}" -eq 0 ]]; then
+  if command -v apt-get >/dev/null 2>&1; then
+    PKG_MGR="apt-get"
+    DISTRO_FAMILY="debian"
+  elif command -v dnf >/dev/null 2>&1; then
+    PKG_MGR="dnf"
+    DISTRO_FAMILY="rhel"
+  elif command -v yum >/dev/null 2>&1; then
+    PKG_MGR="yum"
+    DISTRO_FAMILY="rhel"
+  elif command -v pacman >/dev/null 2>&1; then
+    PKG_MGR="pacman"
+    DISTRO_FAMILY="arch"
+  elif command -v zypper >/dev/null 2>&1; then
+    PKG_MGR="zypper"
+    DISTRO_FAMILY="suse"
+  elif command -v apk >/dev/null 2>&1; then
+    PKG_MGR="apk"
+    DISTRO_FAMILY="alpine"
+  else
+    die "Unsupported distribution (${OS_PRETTY}). No supported package manager found (apt-get, dnf, yum, pacman, zypper, apk)."
+  fi
 
-if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
-  INIT_SYSTEM="systemd"
-elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1; then
-  INIT_SYSTEM="openrc"
-else
-  die "Unsupported init system on ${OS_PRETTY}. Expected systemd or OpenRC."
+  if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+    INIT_SYSTEM="systemd"
+  elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1; then
+    INIT_SYSTEM="openrc"
+  else
+    die "Unsupported init system on ${OS_PRETTY}. Expected systemd or OpenRC."
+  fi
 fi
 
 ARCH="$(uname -m)"
@@ -119,7 +126,11 @@ case "${ARCH}" in
   *) die "Unsupported architecture: ${ARCH}" ;;
 esac
 
-log "Detected ${OS_PRETTY} (family: ${DISTRO_FAMILY}, pkg: ${PKG_MGR}, init: ${INIT_SYSTEM}, arch: ${ARCH})"
+if [[ "${USE_DOCKER}" -eq 1 ]]; then
+  log "Mode: Alpine Linux Docker lite build (arch: ${ARCH})"
+else
+  log "Detected ${OS_PRETTY} (family: ${DISTRO_FAMILY}, pkg: ${PKG_MGR}, init: ${INIT_SYSTEM}, arch: ${ARCH})"
+fi
 
 svc_enable() {
   local svc="$1"
@@ -208,6 +219,36 @@ prompt_if_empty MAIL_HOST "Mail server hostname" "mail.${MAIL_DOMAIN}"
 prompt_if_empty PANEL_DOMAIN "Panel hostname" "srv1.${MAIL_DOMAIN}"
 prompt_if_empty ADMIN_EMAIL "Initial Mox email account" "admin@${MAIL_DOMAIN}"
 prompt_if_empty SERVER_IP "Server public IPv4"
+
+# ---------- Optional Alpine Linux Docker lite install ----------
+if [[ "${USE_DOCKER}" -eq 1 ]]; then
+  command -v docker >/dev/null 2>&1 || die "Docker is not installed. Install Docker first or run without --docker."
+  if docker compose version >/dev/null 2>&1; then
+    COMPOSE_CMD=(docker compose)
+  elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE_CMD=(docker-compose)
+  else
+    die "Docker Compose is not available (install docker-compose-plugin or docker-compose)."
+  fi
+  # Lite Docker build skips Unbound by default to save RAM (override with INSTALL_UNBOUND=yes docker compose up --build)
+  log "Building and starting Alpine Linux lite container via ${COMPOSE_CMD[*]}..."
+  PANEL_NAME="${PANEL_NAME}" \
+  MAIL_DOMAIN="${MAIL_DOMAIN}" \
+  MAIL_HOST="${MAIL_HOST}" \
+  PANEL_DOMAIN="${PANEL_DOMAIN}" \
+  ADMIN_EMAIL="${ADMIN_EMAIL}" \
+  PANEL_PASSWORD="${PANEL_PASSWORD}" \
+  SERVER_IP="${SERVER_IP}" \
+  SKIP_MOX_DIAL="${SKIP_MOX_DIAL}" \
+  INSTALL_UNBOUND="no" \
+  NGINX_PORT="${NGINX_PORT}" \
+  PANEL_PORT="${PANEL_PORT}" \
+  "${COMPOSE_CMD[@]}" -f "${SCRIPT_DIR}/docker-compose.yml" up -d --build
+  log "Container started! View credentials & summary with:"
+  echo "  docker exec shivpanel cat /opt/shivpanel/install-summary.txt"
+  echo "  docker logs -f shivpanel"
+  exit 0
+fi
 
 # Sanity check conflicting web servers
 for web_svc in apache2 httpd; do

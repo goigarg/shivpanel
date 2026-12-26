@@ -11,6 +11,18 @@ ShivPanel pairs a single-file Python 3 stdlib backend/UI (`~25 MB RAM`) with **M
 
 ---
 
+## Screenshots
+
+| Overview | Mail (Mox) |
+| --- | --- |
+| ![ShivPanel Overview](docs/screenshots/overview.png) | ![ShivPanel Mail](docs/screenshots/mail.png) |
+| **Websites (Nginx + PHP-FPM)** | **SQLite Databases** |
+| ![ShivPanel Websites](docs/screenshots/websites.png) | ![ShivPanel SQLite Databases](docs/screenshots/sqlite.png) |
+
+*Rendered from the actual `panel/index.html` UI with sample data.*
+
+---
+
 ## Why Low RAM?
 
 Traditional hosting panels bundle Apache, MariaDB/MySQL, Postfix, Dovecot, SpamAssassin, ClamAV, and heavy web runtimes that sit at 1–2 GB+ idle RAM. ShivPanel keeps the footprint tiny:
@@ -83,6 +95,35 @@ cp config.example.env config.env
 sudo bash install.sh
 ```
 
+### Option B — Alpine Linux Docker (Lite Build)
+
+Prefer containers? Run the entire stack in a lightweight **Alpine 3.21** image (`amd64` / `arm64`) with Unbound disabled by default to keep memory usage even lower:
+
+```bash
+git clone https://github.com/goigarg/shivpanel.git
+cd shivpanel
+
+# Interactive wrapper (prompts for domains, then builds & starts the container)
+bash install.sh --docker
+```
+
+Or run Docker Compose directly:
+
+```bash
+cp config.example.env config.env
+# Edit config.env with MAIL_DOMAIN, etc.
+docker compose --env-file config.env up -d --build
+```
+
+- **Credentials & summary:** `docker exec shivpanel cat /opt/shivpanel/install-summary.txt`
+- **Logs:** `docker logs -f shivpanel`
+- **Optional Unbound inside Docker:** `INSTALL_UNBOUND=yes docker compose --env-file config.env up -d --build`
+- **Persistent volumes:** `mox_config`, `mox_data`, `panel_data`, `sqlite_dbs`, and `web_root` (upgrading the image preserves all mail, sites, credentials, and databases).
+- **Single-domain safe:** Defaults `PANEL_DOMAIN` to `MAIL_DOMAIN` if unset and only mounts the panel at `/panel/` (never hijacks `/`).
+- **Port 25 blocked during setup?** Set `SKIP_MOX_DIAL="yes"` in `config.env`.
+
+---
+
 ### 3. Configure DNS
 
 Point your DNS records to the server IP and verify them using the guide in [docs/dns-setup.md](docs/dns-setup.md):
@@ -110,6 +151,7 @@ All flags can also be set via `config.env` (see [config.example.env](config.exam
 
 | Flag | `config.env` Variable | Default | Description |
 | --- | --- | --- | --- |
+| `--docker` | — | off | Build and start the lite Alpine Linux Docker container via Docker Compose |
 | `--mail-domain DOMAIN` | `MAIL_DOMAIN` | *(prompt)* | Primary mail domain (e.g. `example.com`) |
 | `--mail-host HOST` | `MAIL_HOST` | `mail.<domain>` | Mail server hostname |
 | `--panel-domain HOST` | `PANEL_DOMAIN` | `srv1.<domain>` | Hostname serving ShivPanel |
@@ -131,8 +173,13 @@ Additional path and port overrides in `config.env`: `PANEL_NAME`, `NGINX_PORT` (
 
 ```text
 ShivPanel/
-├── install.sh                 # Main idempotent multi-distro Linux installer
+├── install.sh                 # Main idempotent multi-distro Linux installer (incl. --docker)
 ├── config.example.env         # Template for unattended installs (copy to config.env)
+├── Dockerfile                 # Lite Alpine Linux 3.21 container image
+├── docker-compose.yml         # Ready-to-run Compose stack with persistent volumes
+├── .dockerignore
+├── docker/
+│   └── entrypoint.sh          # Container init + lightweight process supervisor
 ├── panel/
 │   ├── app.py                 # Zero-dependency Python 3 backend + REST API
 │   └── index.html             # Single-file responsive web UI (dark/light mode)
@@ -142,11 +189,12 @@ ShivPanel/
 ├── docs/
 │   ├── architecture.md        # Request flow, port map, and low-RAM layout
 │   ├── api.md                 # Complete REST API reference
-│   └── dns-setup.md           # DNS, Cloudflare, PTR, and verification guide
+│   ├── dns-setup.md           # DNS, Cloudflare, PTR, and verification guide
+│   └── screenshots/           # UI screenshots (Overview, Mail, Websites, SQLite)
 ├── tests/
 │   └── test_panel.py          # Zero-dependency unittest suite
 ├── .github/
-│   ├── workflows/ci.yml       # Bash syntax, ShellCheck, py_compile, and unit tests
+│   ├── workflows/ci.yml       # ShellCheck, Compose check, Docker build, py_compile, tests
 │   ├── ISSUE_TEMPLATE/        # Bug report & feature request forms
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── CHANGELOG.md

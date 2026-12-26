@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -247,13 +248,84 @@ def mox_cmd(subargs: list[str], stdin_text: str | None = None, timeout: int = 30
     return run_cmd([str(MOX_BIN), *subargs], cwd=MOX_DIR, stdin_text=stdin_text, timeout=timeout)
 
 
+def _find_service_pids(name: str) -> list[int]:
+    """Find PIDs for a managed service via /proc (used when init_system == 'docker')."""
+    if name == "nginx":
+        needle = "nginx"
+    elif name == "mox":
+        needle = "mox"
+    elif name == "unbound":
+        needle = "unbound"
+    elif "php" in name and "fpm" in name:
+        needle = "php-fpm"
+    else:
+        needle = name
+
+    pids: list[int] = []
+    proc_root = Path("/proc")
+    if not proc_root.exists():
+        return pids
+    my_pid = os.getpid()
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == my_pid:
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore")
+            parts = [p for p in cmdline.split("\x00") if p]
+            if not parts:
+                continue
+            exe = os.path.basename(parts[0])
+            if needle == "mox" and exe == "mox" and ("serve" in parts[1:]):
+                pids.append(pid)
+            elif needle == "nginx" and exe == "nginx":
+                # Only count master or any nginx process; prefer master for signaling
+                if "master" in cmdline or not pids:
+                    pids.append(pid)
+            elif needle == "php-fpm" and exe.startswith("php-fpm"):
+                pids.append(pid)
+            elif needle == "unbound" and exe == "unbound":
+                pids.append(pid)
+            elif needle == name and exe == name:
+                pids.append(pid)
+        except Exception:
+            continue
+    return pids
+
+
 def service_action(name: str, action: str, timeout: int = 20) -> tuple[int, str, str]:
+    if INIT_SYSTEM == "docker":
+        if name == "nginx" and action == "reload":
+            return run_cmd(["nginx", "-s", "reload"], timeout=timeout)
+        if name == "mox" and action == "restart":
+            # Signal Mox to exit; docker/entrypoint.sh supervisor restarts it immediately.
+            pids = _find_service_pids("mox")
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            return 0, f"signaled {len(pids)} mox process(es)", ""
+        if "php" in name and "fpm" in name and action in ("reload", "restart"):
+            sig = signal.SIGUSR2 if action == "reload" else signal.SIGTERM
+            pids = _find_service_pids(name)
+            for pid in pids:
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
+            return 0, f"signaled {len(pids)} {name} process(es)", ""
+        return 0, "", ""
     if INIT_SYSTEM == "openrc":
         return run_cmd(["rc-service", name, action], timeout=timeout)
     return run_cmd(["systemctl", action, name], timeout=timeout)
 
 
 def service_state(name: str) -> str:
+    if INIT_SYSTEM == "docker":
+        return "active" if _find_service_pids(name) else "inactive"
     if INIT_SYSTEM == "openrc":
         code, out, _ = run_cmd(["rc-service", name, "status"], timeout=5)
         if code == 0:

@@ -50,8 +50,11 @@ Both internal ports are configurable via `NGINX_PORT` and `PANEL_PORT` in `confi
 | Arch / Manjaro / EndeavourOS | `pacman` | `systemd` | `http:http` | `/etc/nginx/conf.d` | `/etc/php/php-fpm.d/www.conf` · `/run/php-fpm/php-fpm.sock` |
 | openSUSE | `zypper` | `systemd` | `nginx` (fallback `wwwrun`) | `/etc/nginx/conf.d` | `/etc/php8/fpm/php-fpm.d/www.conf` · `/run/php-fpm/www.sock` |
 | Alpine Linux | `apk` | `OpenRC` | `nginx:nginx` | `/etc/nginx/conf.d` | `/etc/php8x/php-fpm.d/www.conf` · `/run/php-fpm/php8x-fpm.sock` |
+| Alpine Linux (Docker Lite) | `apk` (build time) | `docker` (supervisor) | `nginx:nginx` | `/etc/nginx/conf.d` | `/etc/php83/php-fpm.d/www.conf` · `/run/php-fpm/php83-fpm.sock` |
 
 Nginx PHP vhosts use portable inline FastCGI directives (`fastcgi_split_path_info`, `fastcgi_params`, `SCRIPT_FILENAME`) rather than Debian's `snippets/fastcgi-php.conf`.
+
+When running in Docker (`init_system: "docker"`), `docker/entrypoint.sh` acts as a minimal POSIX/Bash supervisor managing `php-fpm`, `nginx`, `mox serve`, and `panel/app.py` (plus optional `unbound`). `panel/app.py` inspects `/proc` for service health, calls `nginx -s reload` for vhost changes, and signals `SIGTERM` to `mox` so the supervisor restarts it cleanly.
 
 ## Filesystem Layout
 

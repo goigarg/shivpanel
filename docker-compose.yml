@@ -1,0 +1,45 @@
+services:
+  shivpanel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_UNBOUND: "${INSTALL_UNBOUND:-no}"
+    image: shivpanel:lite-alpine
+    container_name: shivpanel
+    restart: unless-stopped
+    environment:
+      PANEL_NAME: "${PANEL_NAME:-ShivPanel}"
+      MAIL_DOMAIN: "${MAIL_DOMAIN:?Set MAIL_DOMAIN in config.env or environment}"
+      MAIL_HOST: "${MAIL_HOST:-}"
+      PANEL_DOMAIN: "${PANEL_DOMAIN:-}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-}"
+      PANEL_PASSWORD: "${PANEL_PASSWORD:-}"
+      SERVER_IP: "${SERVER_IP:-}"
+      SKIP_MOX_DIAL: "${SKIP_MOX_DIAL:-no}"
+      INSTALL_UNBOUND: "${INSTALL_UNBOUND:-no}"
+      NGINX_PORT: "${NGINX_PORT:-8088}"
+      PANEL_PORT: "${PANEL_PORT:-8090}"
+    ports:
+      - "25:25"
+      - "80:80"
+      - "443:443"
+      - "465:465"
+      - "993:993"
+      # Uncomment only for local debugging (panel & nginx bind to 127.0.0.1 inside the container)
+      # - "127.0.0.1:8090:8090"
+    volumes:
+      - mox_config:/home/mox/config
+      - mox_data:/home/mox/data
+      - panel_data:/opt/shivpanel/data
+      - sqlite_dbs:/srv/databases
+      - web_root:/var/www
+    # Optional RAM cap for tiny VPS servers (adjust as needed)
+    # mem_limit: 512m
+
+volumes:
+  mox_config:
+  mox_data:
+  panel_data:
+  sqlite_dbs:
+  web_root:

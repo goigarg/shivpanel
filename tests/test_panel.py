@@ -247,6 +247,21 @@ class ShivPanelTests(unittest.TestCase):
             openrc_app.service_action("mox", "restart")
             m.assert_called_with(["rc-service", "mox", "restart"], timeout=20)
 
+        docker_app = _load_app(self.base, {"init_system": "docker"})
+        with mock.patch.object(docker_app, "_find_service_pids", return_value=[4242]):
+            self.assertEqual(docker_app.service_state("mox"), "active")
+        with mock.patch.object(docker_app, "_find_service_pids", return_value=[]):
+            self.assertEqual(docker_app.service_state("unbound"), "inactive")
+        with mock.patch.object(docker_app, "run_cmd", return_value=(0, "", "")) as m:
+            docker_app.service_action("nginx", "reload")
+            m.assert_called_with(["nginx", "-s", "reload"], timeout=20)
+        with (
+            mock.patch.object(docker_app, "_find_service_pids", return_value=[4242]),
+            mock.patch.object(docker_app.os, "kill") as mk,
+        ):
+            docker_app.service_action("mox", "restart")
+            mk.assert_called_with(4242, docker_app.signal.SIGTERM)
+
 
 if __name__ == "__main__":
     unittest.main()
