@@ -192,7 +192,7 @@ chmod 640 "${MOX_DIR}/config/domains.conf"
   "${PANEL_NAME}" "${PANEL_DOMAIN}" "${MAIL_HOST}" "${MAIL_DOMAIN}" "${SERVER_IP}" \
   "${MOX_DIR}" "${DB_DIR}" "${WEB_ROOT}" "${NGINX_PORT}" "${NGINX_CONF_DIR}" "${PANEL_PORT}" \
   "${PHP_VER}" "${PHP_SERVICE}" "${PHP_SOCK}" <<'PY'
-import json, pathlib, sys
+import json, os, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 cfg = {
     "panel_name": sys.argv[2],
@@ -217,6 +217,7 @@ cfg = {
     "php_version": sys.argv[13],
     "php_fpm_service": sys.argv[14],
     "php_fpm_sock": sys.argv[15],
+    "disk_limit_mb": int(os.environ.get("DISK_LIMIT_MB") or 0),
     "reserved_domains": ["localhost"],
 }
 out.write_text(json.dumps(cfg, indent=2) + "\n")

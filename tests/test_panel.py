@@ -175,6 +175,15 @@ class ShivPanelTests(unittest.TestCase):
         used, total = self.app.get_container_memory(4 * 1024**3, cg)
         self.assertEqual(total, 512 * 1024**2)
 
+    def test_get_container_disk_used(self) -> None:
+        d1 = self.base / "d1"
+        d1.mkdir()
+        (d1 / "a.bin").write_bytes(b"x" * 1000)
+        (d1 / "b.bin").write_bytes(b"y" * 2500)
+        self.assertEqual(self.app.get_container_disk_used([d1]), 3500)
+        # Overlapping / duplicate dir entries shouldn't double count inodes
+        self.assertEqual(self.app.get_container_disk_used([d1, d1]), 3500)
+
     def test_cron_validation_and_render(self) -> None:
         self.assertEqual(self.app.validate_cron_schedule("0  3  * * *"), "0 3 * * *")
         self.assertEqual(self.app.validate_cron_schedule("*/5 * * * 1-5"), "*/5 * * * 1-5")

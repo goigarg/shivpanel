@@ -13,13 +13,17 @@ ShivPanel pairs a single-file Python 3 stdlib backend/UI (`~25 MB RAM`) with **M
 
 ## Screenshots
 
-| Overview | Mail (Mox) |
+| Overview | Mail Admin |
 | --- | --- |
-| ![ShivPanel Overview](docs/screenshots/overview.png) | ![ShivPanel Mail](docs/screenshots/mail.png) |
-| **Websites (Nginx + PHP-FPM)** | **SQLite Databases** |
-| ![ShivPanel Websites](docs/screenshots/websites.png) | ![ShivPanel SQLite Databases](docs/screenshots/sqlite.png) |
+| ![ShivPanel Overview](docs/screenshots/overview.png) | ![ShivPanel Mail Admin](docs/screenshots/mail.png) |
+| **Native Webmail** | **Websites (DNS & Let's Encrypt SSL)** |
+| ![ShivPanel Webmail](docs/screenshots/webmail.png) | ![ShivPanel Websites](docs/screenshots/websites.png) |
+| **File Manager** | **SQLite Editor** |
+| ![ShivPanel File Manager](docs/screenshots/file-manager.png) | ![ShivPanel SQLite Editor](docs/screenshots/sqlite.png) |
+| **Cron Jobs** | |
+| ![ShivPanel Cron Jobs](docs/screenshots/cron.png) | |
 
-*Rendered from the actual `panel/index.html` UI with sample data.*
+*Rendered from the actual `panel/index.html` UI (`v1.2.2`) with sample data.*
 
 ---
 

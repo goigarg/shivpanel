@@ -480,6 +480,40 @@ def service_state(name: str) -> str:
     return out.strip() if code == 0 else (out.strip() or "inactive")
 
 
+_DISK_CACHE: tuple[float, int] = (0.0, 0)
+
+
+def get_container_disk_used(dirs: list[Path] | None = None) -> int:
+    """Sum actual bytes used by ShivPanel data directories (cached 30s; used in Docker)."""
+    global _DISK_CACHE
+    use_cache = dirs is None
+    now = time.time()
+    if use_cache and _DISK_CACHE[1] > 0 and (now - _DISK_CACHE[0]) < 30:
+        return _DISK_CACHE[1]
+    targets = dirs if dirs is not None else [MOX_DIR, BASE_DIR, DB_DIR, WEB_ROOT_BASE]
+    seen_inodes: set[tuple[int, int]] = set()
+    total = 0
+    for root in targets:
+        if not root.exists():
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            for fn in filenames:
+                fp = os.path.join(dirpath, fn)
+                try:
+                    st = os.lstat(fp)
+                    key = (st.st_dev, st.st_ino)
+                    if key in seen_inodes:
+                        continue
+                    seen_inodes.add(key)
+                    if stat.S_ISREG(st.st_mode):
+                        total += st.st_size
+                except Exception:
+                    continue
+    if use_cache:
+        _DISK_CACHE = (now, total)
+    return total
+
+
 def get_container_memory(host_total: int, cgroup_root: Path = Path("/sys/fs/cgroup")) -> tuple[int, int] | None:
     """Return (used_bytes, total_bytes) from cgroup v2 or v1 to match `docker stats`."""
     # cgroup v2
@@ -552,6 +586,17 @@ def get_system_stats() -> dict:
         if cg_mem is not None:
             mem_used, mem_total = cg_mem
     disk = shutil.disk_usage("/")
+    disk_total = disk.total
+    disk_used = disk.used
+    if INIT_SYSTEM == "docker":
+        disk_used = get_container_disk_used()
+        raw_lim = os.environ.get("DISK_LIMIT_MB") or CFG.get("disk_limit_mb")
+        try:
+            lim_mb = int(raw_lim) if raw_lim not in (None, "", 0, "0") else 0
+        except Exception:
+            lim_mb = 0
+        if lim_mb > 0:
+            disk_total = lim_mb * 1024 * 1024
     load1, load5, load15 = os.getloadavg()
     uptime_s = 0.0
     try:
@@ -570,8 +615,8 @@ def get_system_stats() -> dict:
         "mem_used": mem_used,
         "swap_total": swap_total,
         "swap_used": max(0, swap_total - swap_free),
-        "disk_total": disk.total,
-        "disk_used": disk.used,
+        "disk_total": disk_total,
+        "disk_used": disk_used,
         "load": [round(load1, 2), round(load5, 2), round(load15, 2)],
         "uptime": int(uptime_s),
         "services": services,
