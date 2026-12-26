@@ -1,13 +1,16 @@
-# ShivPanel
+# ShivPanel — Lightweight Low-RAM Linux VPS & Mox Mail Control Panel
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![OS](https://img.shields.io/badge/OS-Linux%20(Debian%20%7C%20RHEL%20%7C%20Arch%20%7C%20SUSE%20%7C%20Alpine)-informational.svg)](#requirements)
 [![Python](https://img.shields.io/badge/Python-3%20stdlib%20only-3776AB.svg)](#what-it-installs)
 [![Web%20Server](https://img.shields.io/badge/Apache-none%20%2F%20Nginx%20light-22c55e.svg)](#why-low-ram)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-6366f1.svg)](https://goigarg.github.io/shivpanel/)
 
-A lightweight, **zero-Apache** hosting, mail, and SQLite control panel built for **very small, low-RAM VPS servers** (such as 512 MB–1 GB instances).
+A **lightweight cPanel alternative** and **self-hosted Mox mail panel** built specifically for **very small, low-RAM VPS servers** (256 MB–1 GB instances).
 
-ShivPanel pairs a single-file Python 3 stdlib backend/UI (`~25 MB RAM`) with **Mox** (all-in-one mail + automatic Let's Encrypt HTTPS), **Nginx (`nginx-light`)**, **PHP-FPM (`ondemand`)**, and **SQLite 3** (`~0 MB idle RAM`).
+ShivPanel pairs a **zero-Apache**, Python 3 stdlib backend/UI (`~13–25 MB RAM` on a VPS; `~55–72 MiB` total in Alpine Docker including Mox + Nginx + PHP-FPM + `crond`) with **Mox** (all-in-one mail + automatic Let's Encrypt HTTPS), **Nginx (`nginx-light`)**, **PHP-FPM (`ondemand`)**, and **SQLite 3** (`~0 MB idle RAM`).
+
+> **Documentation site:** [goigarg.github.io/shivpanel](https://goigarg.github.io/shivpanel/) · **Features:** Built-in Mail Admin, Native Webmail, Websites + DNS/SSL, File Manager, SQLite Editor, Cron Jobs, and REST API.
 
 ---
 
@@ -27,9 +30,9 @@ ShivPanel pairs a single-file Python 3 stdlib backend/UI (`~25 MB RAM`) with **M
 
 ---
 
-## Why Low RAM?
+## Why a Low-RAM VPS Control Panel?
 
-Traditional hosting panels bundle Apache, MariaDB/MySQL, Postfix, Dovecot, SpamAssassin, ClamAV, and heavy web runtimes that sit at 1–2 GB+ idle RAM. ShivPanel keeps the footprint tiny:
+Traditional hosting panels (cPanel, CyberPanel, HestiaCP, CloudPanel) bundle Apache, MariaDB/MySQL, Postfix, Dovecot, SpamAssassin, ClamAV, and heavy web runtimes that sit at 1–2 GB+ idle RAM. ShivPanel keeps the footprint tiny:
 
 - **Zero external Python dependencies** — runs directly on `/usr/bin/python3` stdlib (`ThreadingHTTPServer` + `sqlite3`).
 - **Single-process mail + TLS termination** — Mox handles SMTP, IMAP, submission, webmail, admin UI, and automatic ACME/Let's Encrypt certificates on public ports `25/80/443/465/993`.
@@ -219,11 +222,14 @@ ShivPanel/
 
 ## Features
 
-- **Overview** — live RAM, swap, disk, load average, uptime, and systemd service health (`mox`, `nginx`, `php<ver>-fpm`, `unbound`).
-- **Mail (Mox)** — add/toggle/remove domains, inspect DNS records & run `dnscheck`, manage accounts, rotate passwords, and configure aliases or catch-alls (`@domain`).
-- **Websites** — create **PHP**, **static HTML**, or **reverse-proxy** sites with automatic Mox TLS + Nginx vhost syncing, plus a built-in browser file manager/editor, folder creation, and uploads (up to 10 MB).
-- **SQLite DBs** — create/delete WAL-mode databases, browse tables and row counts, run SQL queries (up to 500 rows returned), and download `.db` backups.
-- **API & Settings** — bearer-token REST API (`sp_...` key rotation) and panel password management.
+- **Overview** — live RAM (cgroup-aware in Docker), disk (container-dir aware in Docker), load average, uptime, and systemd/OpenRC/Docker service health.
+- **Built-in Mail Admin** *(no separate Mox admin redirect)* — 5 sub-tabs covering **Domains & Accounts** (with registrar-ready DNS setup guide + merged DKIM copy buttons), **Aliases / Lists**, outbound **Queue** (retry/hold/unhold/dump/drop), **Suppressions**, and **Server** (version, config test, Bayes spam retrain, update check).
+- **Native Webmail** — per-account 3-pane Webmail UI powered by Mox `admin imapserve` (PREAUTH, zero passwords stored on disk) + SMTPS/WebAPI sending: folders with unread counts, search, pagination, sandboxed HTML/text reader, attachments, star/unread/archive/junk/trash, drafts, reply, forward, and compose.
+- **Websites + DNS & Let's Encrypt SSL** — create **PHP**, **static HTML**, or **reverse-proxy** sites with automatic Mox TLS + Nginx vhost syncing, per-site **DNS** modal, and **SSL** modal (live certificate details, DNS readiness check, Mox ACME info, on-demand **Check / Issue Certificate**).
+- **Full-page File Manager** — breadcrumbs, drag-and-drop multi-file upload, search/filter, bulk select (zip/delete), rename/move, copy, download, inline image preview, Zip-Slip/bomb-guarded extract, octal `chmod`, and improved code editor (`Tab` indent, `Ctrl/Cmd+S`).
+- **Lightweight SQLite Editor** *(phpMyAdmin-style)* — tables sidebar with visual **`+ Table`** builder, **Browse** (search, sort, paginate, insert/edit/delete rows by `rowid`, `NULL` & `BLOB` handling), **Structure** (columns, indexes, Add Column, Drop Table), **SQL** runner (`Ctrl/Cmd+Enter`), **Export `.sql`**, and **Import `.sql`**.
+- **Cron Jobs** — SQLite-backed schedule/command manager synced to root's `crontab` inside a managed `SHIVPANEL_CRON` block (preserves your own entries), with presets, **Run Now** output modal, edit/toggle/delete, and `crond` supervision in Alpine Docker.
+- **API & Settings** — bearer-token REST API (`sp_...` key rotation) and panel password management, plus a bottom-right version badge (`v1.2.2`).
 
 See [docs/api.md](docs/api.md) for endpoint details and `curl` examples, and [docs/architecture.md](docs/architecture.md) for how requests flow through Mox, Nginx, and ShivPanel.
 

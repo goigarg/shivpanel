@@ -9,7 +9,6 @@ flowchart LR
     Client["Browser / Mail Client"] -->|"25, 465, 993 (SMTP/IMAPS)"| Mox["Mox Mail Server"]
     Client -->|"80, 443 (HTTP/HTTPS + ACME)"| Mox
 
-    Mox -->|"/admin/ & /webmail/"| MoxUI["Mox Built-in Web UI"]
     Mox -->|"panel_domain /panel/*"| Panel["ShivPanel (127.0.0.1:8090)"]
     Mox -->|"website domains/*"| Nginx["nginx-light (127.0.0.1:8088)"]
 
@@ -78,11 +77,11 @@ When running in Docker (`init_system: "docker"`), `docker/entrypoint.sh` acts as
 ### Mox `WebHandlers`
 `install.sh` manages a marked block inside `/home/mox/config/domains.conf`:
 
-- `# >>> SHIVPANEL_CORE_START` … `# <<< SHIVPANEL_CORE_END` — routes `/admin/` and `/webmail/` on `mail_host`, and `/panel/` on `panel_domain`.
+- `# >>> SHIVPANEL_CORE_START` … `# <<< SHIVPANEL_CORE_END` — routes only `/panel` → `302 /panel/` and `/panel/` → ShivPanel (`127.0.0.1:<panel_port>`) on `panel_domain`. Public `/admin/` and `/webmail/` routes are not exposed since Mail Admin and Webmail are built into ShivPanel.
 
 When you add, toggle, or remove a website in ShivPanel, `panel/app.py` manages a second marked block:
 
-- `# >>> SHIVPANEL_SITES_START` … `# <<< SHIVPANEL_SITES_END` — inserted at the **end** of `WebHandlers:` (before the next top-level key or EOF), forwarding each active website domain to `http://127.0.0.1:<nginx_port>`. Because Mox matches `WebHandlers` top-to-bottom, core `/panel/`, `/admin/`, and `/webmail/` routes always match before any website's `^/` rule, enabling single-domain setups.
+- `# >>> SHIVPANEL_SITES_START` … `# <<< SHIVPANEL_SITES_END` — inserted at the **end** of `WebHandlers:` (before the next top-level key or EOF), forwarding each active website domain to `http://127.0.0.1:<nginx_port>`. Because Mox matches `WebHandlers` top-to-bottom, the core `/panel/` route always matches before any website's `^/` rule, enabling single-domain setups.
 
 Before applying changes, ShivPanel backs up `domains.conf`, runs `nginx -t` and `mox config test`, rolls back if validation fails, and triggers a delayed `systemctl restart mox.service` so the current HTTP response completes cleanly.
 

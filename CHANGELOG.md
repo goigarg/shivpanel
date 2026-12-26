@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Bottom-right version badge (`v1.2.2`) exposed via `/api/config` and the HTTP `Server` header.
 
 ### Fixed
-- Mount `/admin/` and `/webmail/` on both `MAIL_HOST` and `PANEL_DOMAIN` in `install.sh` and `docker/entrypoint.sh` (without duplicates on single-domain setups), and use relative `/admin/` and `/webmail/` links in the UI.
+- Removed public `/admin/` and `/webmail/` Mox `WebHandlers` routes from `install.sh` and `docker/entrypoint.sh` (Mail Admin and Webmail are now built into ShivPanel at `/panel/`; Mox's loopback-only `internal:` listener remains enabled for `WebAPIHTTP` sending fallback).
 - Docker container memory reporting now reads cgroup v2/v1 instead of the host VM's `/proc/meminfo` (accurate ~55 MiB idle RAM inside containers).
 - Auto-detect `mail_host` from Mox's `domains.conf`/`mox.conf` when `config.json` omits it or says `localhost`, and use `moxUrl()` so **Mox Admin** and **Webmail** links never fall back to broken `https://localhost/...`.
 - Auto-detect public `server_ip` from Mox's `WebserverHTTPS` listener or cached `https://api.ipify.org` lookup instead of `127.0.0.1` for DNS checks and the Websites tab hint.

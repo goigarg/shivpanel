@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ShivPanel — Lightweight Low-RAM Linux VPS &amp; Mox Mail Control Panel</title>
+  <meta name="description" content="Ultra-lightweight, zero-Apache Linux hosting panel and self-hosted Mox mail control panel for 256 MB–1 GB VPS servers. Includes Nginx, on-demand PHP-FPM, native Webmail, File Manager, SQLite Editor, Let's Encrypt SSL, and Cron Jobs." />
+  <link rel="canonical" href="https://goigarg.github.io/shivpanel/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="ShivPanel — Lightweight Low-RAM Linux VPS Control Panel" />
+  <meta property="og:description" content="Zero-Apache cPanel alternative built for tiny VPS servers. Mox Mail, native Webmail, Nginx, PHP-FPM ondemand, SQLite Editor, File Manager, and Cron Jobs in ~55 MiB RAM." />
+  <meta property="og:url" content="https://goigarg.github.io/shivpanel/" />
+  <meta property="og:image" content="https://goigarg.github.io/shivpanel/screenshots/overview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ShivPanel — Lightweight Low-RAM Linux VPS Control Panel" />
+  <meta name="twitter:description" content="Zero-Apache hosting &amp; self-hosted Mox mail panel using Python 3 stdlib, Nginx, PHP-FPM ondemand, and SQLite." />
+  <meta name="twitter:image" content="https://goigarg.github.io/shivpanel/screenshots/overview.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "ShivPanel",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "url": "https://goigarg.github.io/shivpanel/",
+    "downloadUrl": "https://github.com/goigarg/shivpanel",
+    "softwareVersion": "1.2.2",
+    "description": "Ultra-lightweight, zero-Apache Linux hosting, Mox mail, Nginx, PHP-FPM, and SQLite control panel built for tiny low-RAM VPS servers.",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0b0e14; --surface: #121722; --surface-2: #181f2e; --border: #252f42;
+      --text: #e6ebf5; --muted: #93a0b8; --accent: #6366f1; --accent-h: #4f46e5;
+      --ok: #22c55e; --radius: 12px;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fc; --surface: #ffffff; --surface-2: #f1f5f9; --border: #e2e8f0;
+        --text: #0f172a; --muted: #475569; --accent: #4f46e5; --accent-h: #4338ca;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 1.25rem; }
+    header { padding: 1.25rem 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.1rem; color: var(--text); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(99,102,241,.22); }
+    nav { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 14px; }
+    nav a { color: var(--muted); font-weight: 500; }
+    nav a:hover { color: var(--text); text-decoration: none; }
+    .hero { padding: 3.5rem 0 2.5rem; text-align: center; }
+    .badge { display: inline-block; padding: .22rem .75rem; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--ok); background: rgba(34,197,94,.12); border: 1px solid rgba(34,197,94,.3); margin-bottom: 1rem; }
+    h1 { font-size: clamp(1.9rem, 4.2vw, 3rem); line-height: 1.15; letter-spacing: -.03em; margin: 0 auto 1rem; max-width: 820px; }
+    .hero p { font-size: 1.08rem; color: var(--muted); max-width: 680px; margin: 0 auto 1.75rem; }
+    .cta { display: flex; justify-content: center; gap: .75rem; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; padding: .65rem 1.25rem; border-radius: 9px; font-weight: 600; font-size: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+    .btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+    .btn.primary:hover { background: var(--accent-h); text-decoration: none; }
+    .btn:hover { text-decoration: none; border-color: var(--muted); }
+    .codebox { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.2rem; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; max-width: 680px; margin: 1.5rem auto 0; text-align: left; }
+    section { padding: 2.5rem 0; }
+    h2 { font-size: 1.55rem; letter-spacing: -.02em; margin: 0 0 1.25rem; }
+    .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.15rem 1.25rem; }
+    .card h3 { margin: 0 0 .35rem; font-size: 1rem; }
+    .card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .shots { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    figure { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    figure img { width: 100%; height: auto; display: block; }
+    figcaption { padding: .6rem .9rem; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--border); }
+    footer { padding: 2rem 0 3rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./"><span class="dot"></span>ShivPanel</a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/goigarg/shivpanel/blob/main/docs/architecture.md">Architecture</a>
+        <a href="https://github.com/goigarg/shivpanel/blob/main/docs/api.md">API</a>
+        <a href="https://github.com/goigarg/shivpanel/blob/main/docs/dns-setup.md">DNS Guide</a>
+        <a href="https://github.com/goigarg/shivpanel">GitHub ↗</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <span class="badge">GPLv3 · ~13–25 MB Panel RAM · ~55 MiB Full Docker Stack</span>
+        <h1>The Lightweight Linux Control Panel Built for Low-RAM VPS Servers</h1>
+        <p>A zero-Apache cPanel alternative and self-hosted Mox mail panel designed for 256 MB–1 GB servers. Python 3 stdlib backend, internal Nginx, on-demand PHP-FPM, SQLite 3, native Webmail, File Manager, Let's Encrypt SSL, and Cron Jobs.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/goigarg/shivpanel">View on GitHub</a>
+          <a class="btn" href="#install">Quick Install</a>
+          <a class="btn" href="https://github.com/goigarg/shivpanel/blob/main/docs/api.md">REST API Docs</a>
+        </div>
+        <pre class="codebox">git clone https://github.com/goigarg/shivpanel.git
+cd shivpanel
+sudo bash install.sh          # Linux VPS (Debian, RHEL, Arch, SUSE, Alpine)
+# or lite Alpine Docker build:
+docker pull ghcr.io/goigarg/shivpanel:latest</pre>
+      </div>
+
+      <section id="features">
+        <h2>Everything You Need — Without the 2 GB RAM Tax</h2>
+        <div class="grid">
+          <div class="card"><h3>Built-in Mox Mail Admin</h3><p>Manage domains, accounts, aliases, catch-alls, outbound queue, suppressions, Bayes spam retraining, and copy-paste DNS records right inside ShivPanel.</p></div>
+          <div class="card"><h3>Native 3-Pane Webmail</h3><p>Fast mailbox UI via Mox PREAUTH IMAP (no passwords stored on disk) with sandboxed HTML reader, attachments, drafts, reply/forward, and search.</p></div>
+          <div class="card"><h3>Websites, DNS &amp; SSL</h3><p>PHP, static HTML, and reverse-proxy sites with automatic Mox Let's Encrypt HTTPS, per-site DNS readiness checks, and single-domain <code>/panel/</code> routing.</p></div>
+          <div class="card"><h3>Full File Manager</h3><p>Breadcrumbs, drag-and-drop multi-file uploads, bulk zip/delete, Zip-Slip-safe extract, rename, copy, octal chmod, image preview, and code editor.</p></div>
+          <div class="card"><h3>SQLite Editor</h3><p>Lightweight phpMyAdmin-style workspace for WAL-mode SQLite databases: table builder, browse/search/sort, row CRUD, SQL runner, and <code>.sql</code> import/export.</p></div>
+          <div class="card"><h3>Cron Jobs &amp; Multi-Distro</h3><p>Managed crontab editor with presets and Run Now output modal. Runs on Debian/Ubuntu, RHEL/Fedora, Arch, openSUSE, Alpine/OpenRC, and Docker.</p></div>
+        </div>
+      </section>
+
+      <section id="screenshots">
+        <h2>Screenshots</h2>
+        <div class="shots">
+          <figure><img src="screenshots/overview.png" alt="ShivPanel overview showing ~62 MB RAM usage on a 256 MB container" loading="lazy" /><figcaption>Overview — live cgroup-aware RAM, disk, load, and service health</figcaption></figure>
+          <figure><img src="screenshots/mail.png" alt="ShivPanel built-in Mox Mail Admin interface" loading="lazy" /><figcaption>Mail Admin — domains, accounts, aliases, queue, suppressions &amp; server</figcaption></figure>
+          <figure><img src="screenshots/webmail.png" alt="ShivPanel native 3-pane Webmail reader" loading="lazy" /><figcaption>Native Webmail — sandboxed HTML/text reader, folders, attachments &amp; compose</figcaption></figure>
+          <figure><img src="screenshots/websites.png" alt="ShivPanel Websites with DNS and Let's Encrypt SSL status pills" loading="lazy" /><figcaption>Websites — PHP, static &amp; proxy sites with DNS and Let's Encrypt SSL</figcaption></figure>
+          <figure><img src="screenshots/file-manager.png" alt="ShivPanel full-page File Manager" loading="lazy" /><figcaption>File Manager — drag-and-drop upload, chmod, zip/unzip &amp; code editor</figcaption></figure>
+          <figure><img src="screenshots/sqlite.png" alt="ShivPanel lightweight SQLite Editor" loading="lazy" /><figcaption>SQLite Editor — phpMyAdmin-style Browse, Structure, SQL &amp; Export</figcaption></figure>
+        </div>
+      </section>
+
+      <section id="install">
+        <h2>Quick Install</h2>
+        <div class="grid">
+          <div class="card">
+            <h3>Native Linux VPS</h3>
+            <p>Supports Ubuntu, Debian, Rocky, AlmaLinux, Fedora, CentOS, Amazon Linux, Arch, openSUSE, and Alpine (<code>systemd</code> or <code>OpenRC</code>). Run <code>sudo bash install.sh</code> — idempotent and safe to re-run.</p>
+          </div>
+          <div class="card">
+            <h3>Alpine Linux Docker (Lite)</h3>
+            <p>Multi-arch (<code>amd64</code> / <code>arm64</code>) image built from <code>alpine:3.21</code> and official <code>r.xmox.nl/mox:latest</code>. Run <code>bash install.sh --docker</code> or <code>docker compose up -d</code>.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>ShivPanel v1.2.2 · Released under the <a href="https://github.com/goigarg/shivpanel/blob/main/LICENSE">GNU GPLv3</a></span>
+      <span><a href="https://github.com/goigarg/shivpanel">GitHub</a> · <a href="https://github.com/goigarg/shivpanel/blob/main/docs/architecture.md">Architecture</a> · <a href="https://github.com/goigarg/shivpanel/blob/main/docs/api.md">API</a> · <a href="https://github.com/goigarg/shivpanel/blob/main/docs/dns-setup.md">DNS Setup</a></span>
+    </footer>
+  </div>
+</body>
+</html>

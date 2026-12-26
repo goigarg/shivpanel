@@ -619,59 +619,20 @@ if [[ -f "${SCRIPT_DIR}/themes/webmail.css" && ! -f "${MOX_DIR}/config/webmail.c
   chmod 640 "${MOX_DIR}/config/webmail.css"
 fi
 
-# Ensure Mox WebHandlers route admin/webmail to MAIL_HOST and panel to PANEL_DOMAIN
-log "Wiring Mox WebHandlers for ${MAIL_HOST} and ${PANEL_DOMAIN}..."
-"${PYTHON_BIN}" - "${MOX_DIR}/config/domains.conf" "${MAIL_HOST}" "${PANEL_DOMAIN}" "${PANEL_PORT}" <<'PY'
+# Ensure Mox WebHandlers route only /panel/ on PANEL_DOMAIN (Mail Admin & Webmail are built into ShivPanel)
+log "Wiring Mox WebHandlers for ${PANEL_DOMAIN}/panel/..."
+"${PYTHON_BIN}" - "${MOX_DIR}/config/domains.conf" "${PANEL_DOMAIN}" "${PANEL_PORT}" <<'PY'
 import pathlib, re, sys
 
 conf_path = pathlib.Path(sys.argv[1])
-mail_host, panel_domain, panel_port = sys.argv[2], sys.argv[3], sys.argv[4]
+panel_domain, panel_port = sys.argv[2], sys.argv[3]
 start, end = "# >>> SHIVPANEL_CORE_START", "# <<< SHIVPANEL_CORE_END"
 
 text = conf_path.read_text()
 text = re.sub(rf"\n?{re.escape(start)}.*?{re.escape(end)}\n?", "\n", text, flags=re.DOTALL).rstrip("\n")
 
-hosts = [mail_host]
-if panel_domain and panel_domain != mail_host:
-    hosts.append(panel_domain)
-
-entries = []
-for idx, h in enumerate(hosts):
-    suffix = "" if idx == 0 else "-panel"
-    entries.append(f"""\t-
-\t\tLogName: sp-core-admin-redir{suffix}
-\t\tDomain: {h}
-\t\tPathRegexp: ^/admin$
-\t\tWebRedirect:
-\t\t\tOrigPathRegexp: ^/admin$
-\t\t\tReplacePath: /admin/
-\t\t\tStatusCode: 302
+block = f"""{start}
 \t-
-\t\tLogName: sp-core-webmail-redir{suffix}
-\t\tDomain: {h}
-\t\tPathRegexp: ^/webmail$
-\t\tWebRedirect:
-\t\t\tOrigPathRegexp: ^/webmail$
-\t\t\tReplacePath: /webmail/
-\t\t\tStatusCode: 302
-\t-
-\t\tLogName: sp-core-admin{suffix}
-\t\tDomain: {h}
-\t\tPathRegexp: ^/admin/
-\t\tCompress: true
-\t\tWebInternal:
-\t\t\tBasePath: /admin/
-\t\t\tService: admin
-\t-
-\t\tLogName: sp-core-webmail{suffix}
-\t\tDomain: {h}
-\t\tPathRegexp: ^/webmail/
-\t\tCompress: true
-\t\tWebInternal:
-\t\t\tBasePath: /webmail/
-\t\t\tService: webmail""")
-
-entries.append(f"""\t-
 \t\tLogName: sp-core-panel-redir
 \t\tDomain: {panel_domain}
 \t\tPathRegexp: ^/panel$
@@ -685,9 +646,8 @@ entries.append(f"""\t-
 \t\tPathRegexp: ^/panel/
 \t\tCompress: true
 \t\tWebForward:
-\t\t\tURL: http://127.0.0.1:{panel_port}""")
-
-block = f"{start}\n" + "\n".join(entries) + f"\n{end}"
+\t\t\tURL: http://127.0.0.1:{panel_port}
+{end}"""
 
 if "WebHandlers:" in text:
     idx = text.index("WebHandlers:") + len("WebHandlers:")
@@ -836,8 +796,6 @@ SUMMARY="${PANEL_DIR}/install-summary.txt"
   echo "=========================================="
   echo "OS:              ${OS_PRETTY} (${DISTRO_FAMILY}, ${INIT_SYSTEM})"
   echo "Panel URL:       https://${PANEL_DOMAIN}/panel/"
-  echo "Mox Admin URL:   https://${MAIL_HOST}/admin/"
-  echo "Webmail URL:     https://${MAIL_HOST}/webmail/"
   echo "Server IP:       ${SERVER_IP}"
   echo "Web user:        ${WEB_USER}:${WEB_GROUP}"
   echo "PHP Version:     ${PHP_VER} (${PHP_SERVICE}, ondemand)"
