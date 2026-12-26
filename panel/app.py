@@ -1401,6 +1401,86 @@ def webmail_send_message(from_addr: str, password: str, to_addr: str, subject: s
     return {"ok": True, "via": sent_via, "message_id": msg["Message-ID"]}
 
 
+def list_mox_aliases() -> list[dict]:
+    domains = parse_mox_domains()
+    aliases: list[dict] = []
+    for dm in domains:
+        dname = dm["name"]
+        code, out, _ = mox_cmd(["config", "alias", "list", dname])
+        if code != 0 or not out.strip():
+            continue
+        for line in out.splitlines():
+            alias_addr = line.strip().split()[0] if line.strip() else ""
+            if not alias_addr or "@" not in alias_addr:
+                continue
+            pc, pout, _ = mox_cmd(["config", "alias", "print", alias_addr])
+            members: list[str] = []
+            post_public = False
+            if pc == 0:
+                in_members = False
+                for pl in pout.splitlines():
+                    ps = pl.strip()
+                    if not ps:
+                        continue
+                    if ps.startswith("# postpublic "):
+                        post_public = ps.split()[-1].lower() == "true"
+                    elif ps == "# members:":
+                        in_members = True
+                    elif ps.startswith("#"):
+                        in_members = False
+                    elif in_members and "@" in ps:
+                        members.append(ps)
+            aliases.append({
+                "alias": alias_addr,
+                "domain": dname,
+                "addresses": members,
+                "post_public": post_public,
+            })
+    return aliases
+
+
+def parse_mox_queue(raw_text: str) -> list[dict]:
+    items: list[dict] = []
+    cur: dict | None = None
+    for raw in raw_text.splitlines():
+        s = raw.strip()
+        if not s or s.lower() in ("messages:", "(none)"):
+            continue
+        if s.startswith("- "):
+            if cur:
+                items.append(cur)
+            first = s[2:].strip()
+            parts = first.split()
+            qid = parts[0].rstrip(":") if parts else ""
+            cur = {"id": qid, "summary": first, "details": [], "hold": "hold" in first.lower()}
+        elif cur is not None:
+            cur["details"].append(s)
+            if "hold" in s.lower() and "true" in s.lower():
+                cur["hold"] = True
+    if cur:
+        items.append(cur)
+    return items
+
+
+def parse_mox_suppressions(raw_text: str) -> list[dict]:
+    items: list[dict] = []
+    for raw in raw_text.splitlines():
+        s = raw.strip()
+        if not s or s.lower().startswith("suppressions") or s.lower() == "(none)":
+            continue
+        parts = s.split("\t") if "\t" in s else s.split(None, 5)
+        if len(parts) >= 2:
+            items.append({
+                "account": parts[0].strip(),
+                "address": parts[1].strip(),
+                "manual": parts[2].strip() if len(parts) > 2 else "",
+                "added": parts[3].strip() if len(parts) > 3 else "",
+                "base_address": parts[4].strip() if len(parts) > 4 else "",
+                "reason": parts[5].strip() if len(parts) > 5 else "",
+            })
+    return items
+
+
 def list_mox_mail() -> dict:
     domains = parse_mox_domains()
     code, out, _ = mox_cmd(["config", "account", "list"])
@@ -2165,6 +2245,216 @@ class PanelHandler(BaseHTTPRequestHandler):
                 if code != 0:
                     raise RuntimeError(err.strip() or out.strip())
                 self.send_json({"ok": True})
+                return
+
+            m = re.match(r"^/api/mail/accounts/([^/]+)/toggle$", path)
+            if method == "POST" and m:
+                if not self.require_auth(write=True):
+                    return
+                account = urllib.parse.unquote(m.group(1)).strip().lower()
+                if not ACCOUNT_RE.match(account):
+                    raise ValueError("Invalid account name.")
+                body = self.read_json()
+                if body.get("enabled"):
+                    code, out, err = mox_cmd(["config", "account", "enable", account])
+                else:
+                    if account == "admin":
+                        raise ValueError("Refusing to disable the postmaster 'admin' account.")
+                    reason = " ".join(str(body.get("reason", "Disabled by administrator")).splitlines()).strip()[:120]
+                    code, out, err = mox_cmd(["config", "account", "disable", account, reason])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True})
+                return
+
+            # ---------- MAIL ALIASES / LISTS ----------
+            if method == "GET" and path == "/api/mail/aliases":
+                if not self.require_auth():
+                    return
+                self.send_json({"aliases": list_mox_aliases()})
+                return
+
+            if method == "POST" and path == "/api/mail/aliases":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                alias_addr = str(body.get("alias", "")).strip().lower()
+                if "@" not in alias_addr:
+                    raise ValueError("Alias must be an email address (e.g. team@example.com).")
+                lp, dom = alias_addr.split("@", 1)
+                if not LOCALPART_RE.match(lp):
+                    raise ValueError("Invalid alias local part.")
+                validate_domain(dom, allow_reserved=True)
+                raw_members = body.get("addresses") or []
+                if isinstance(raw_members, str):
+                    raw_members = [x.strip() for x in re.split(r"[,\s]+", raw_members) if x.strip()]
+                members = []
+                for mem in raw_members:
+                    ma = str(mem).strip().lower()
+                    if "@" not in ma:
+                        raise ValueError(f"Invalid member address: {ma}")
+                    mlp, mdom = ma.split("@", 1)
+                    if not LOCALPART_RE.match(mlp):
+                        raise ValueError(f"Invalid member local part: {ma}")
+                    validate_domain(mdom, allow_reserved=True)
+                    members.append(f"{mlp}@{mdom}")
+                if not members:
+                    raise ValueError("Provide at least one destination member address.")
+                code, out, err = mox_cmd(["config", "alias", "add", f"{lp}@{dom}", *members])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True})
+                return
+
+            if method == "DELETE" and path == "/api/mail/aliases":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                alias_addr = str(body.get("alias", "")).strip().lower()
+                if "@" not in alias_addr:
+                    raise ValueError("Invalid alias address.")
+                lp, dom = alias_addr.split("@", 1)
+                if not LOCALPART_RE.match(lp):
+                    raise ValueError("Invalid alias local part.")
+                validate_domain(dom, allow_reserved=True)
+                code, out, err = mox_cmd(["config", "alias", "rm", f"{lp}@{dom}"])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True})
+                return
+
+            if path == "/api/mail/aliases/members" and method in ("POST", "DELETE"):
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                alias_addr = str(body.get("alias", "")).strip().lower()
+                member = str(body.get("address", "")).strip().lower()
+                for a in (alias_addr, member):
+                    if "@" not in a:
+                        raise ValueError(f"Invalid email address: {a}")
+                    alp, adom = a.split("@", 1)
+                    if not LOCALPART_RE.match(alp):
+                        raise ValueError(f"Invalid email local part: {a}")
+                    validate_domain(adom, allow_reserved=True)
+                sub = "addaddr" if method == "POST" else "rmaddr"
+                code, out, err = mox_cmd(["config", "alias", sub, alias_addr, member])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True})
+                return
+
+            # ---------- MAIL QUEUE ----------
+            if method == "GET" and path == "/api/mail/queue":
+                if not self.require_auth():
+                    return
+                code, out, err = mox_cmd(["queue", "list"])
+                raw = out if code == 0 else (err or out)
+                self.send_json({"items": parse_mox_queue(raw), "raw": raw, "ok": code == 0})
+                return
+
+            if method == "POST" and path == "/api/mail/queue/action":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                action = str(body.get("action", "")).strip().lower()
+                qid = str(body.get("id", "")).strip()
+                if qid and not qid.isdigit():
+                    raise ValueError("Invalid queue message ID.")
+                if action == "retry":
+                    args = ["queue", "schedule", "-now", *(["-ids", qid] if qid else []), "0s"]
+                elif action in ("hold", "unhold", "drop", "fail"):
+                    args = ["queue", action, *(["-ids", qid] if qid else [])]
+                else:
+                    raise ValueError("Unsupported queue action.")
+                code, out, err = mox_cmd(args)
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True, "output": (out or err).strip()})
+                return
+
+            m = re.match(r"^/api/mail/queue/(\d+)/dump$", path)
+            if method == "GET" and m:
+                if not self.require_auth():
+                    return
+                code, out, err = mox_cmd(["queue", "dump", m.group(1)])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"id": m.group(1), "dump": out})
+                return
+
+            # ---------- MAIL SUPPRESSIONS ----------
+            if method == "GET" and path == "/api/mail/suppressions":
+                if not self.require_auth():
+                    return
+                code, out, err = mox_cmd(["queue", "suppress", "list"])
+                raw = out if code == 0 else (err or out)
+                self.send_json({"items": parse_mox_suppressions(raw), "raw": raw, "ok": code == 0})
+                return
+
+            if method == "POST" and path == "/api/mail/suppressions":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                account = str(body.get("account", "")).strip().lower()
+                address = str(body.get("address", "")).strip().lower()
+                reason = " ".join(str(body.get("reason", "Manually suppressed")).splitlines()).strip()[:120]
+                if not ACCOUNT_RE.match(account):
+                    raise ValueError("Invalid account name.")
+                if "@" not in address:
+                    raise ValueError("Invalid email address.")
+                alp, adom = address.split("@", 1)
+                if not LOCALPART_RE.match(alp):
+                    raise ValueError("Invalid email local part.")
+                validate_domain(adom, allow_reserved=True)
+                code, out, err = mox_cmd(["queue", "suppress", "add", "-reason", reason, account, address])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True})
+                return
+
+            if method == "DELETE" and path == "/api/mail/suppressions":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                account = str(body.get("account", "")).strip().lower()
+                address = str(body.get("address", "")).strip().lower()
+                if not ACCOUNT_RE.match(account):
+                    raise ValueError("Invalid account name.")
+                if "@" not in address:
+                    raise ValueError("Invalid email address.")
+                code, out, err = mox_cmd(["queue", "suppress", "remove", account, address])
+                if code != 0:
+                    raise RuntimeError(err.strip() or out.strip())
+                self.send_json({"ok": True})
+                return
+
+            # ---------- MAIL SERVER ACTIONS ----------
+            if method == "GET" and path == "/api/mail/server":
+                if not self.require_auth():
+                    return
+                vc, vout, verr = mox_cmd(["version"])
+                tc, tout, terr = mox_cmd(["config", "test"])
+                self.send_json({
+                    "version": (vout or verr).strip(),
+                    "config_ok": tc == 0,
+                    "config_output": (tout or terr).strip(),
+                })
+                return
+
+            if method == "POST" and path == "/api/mail/server/action":
+                if not self.require_auth(write=True):
+                    return
+                body = self.read_json()
+                action = str(body.get("action", "")).strip().lower()
+                if action == "configtest":
+                    code, out, err = mox_cmd(["config", "test"])
+                elif action == "retrain":
+                    code, out, err = mox_cmd(["retrain"], timeout=60)
+                elif action == "checkupdate":
+                    code, out, err = mox_cmd(["checkupdate"], timeout=30)
+                else:
+                    raise ValueError("Unsupported server action.")
+                self.send_json({"ok": code == 0, "output": (out + "\n" + err).strip()})
                 return
 
             # ---------- NATIVE WEBMAIL (MOX IMAP PREAUTH) ----------

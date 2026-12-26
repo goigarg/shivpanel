@@ -59,6 +59,17 @@ Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, 
 | `DELETE` | `/api/mail/accounts/{account}` | — | Delete account (`admin` is protected) |
 | `POST` | `/api/mail/addresses` | `{"address": "alias@example.com"\|"@example.com", "account": "info"}` | Add an address alias or domain catch-all |
 | `DELETE` | `/api/mail/addresses` | `{"address": "alias@example.com"}` | Remove an address alias or catch-all |
+| `POST` | `/api/mail/accounts/{account}/toggle` | `{"enabled": bool, "reason": "..."}` | Enable or disable a mail account |
+| `GET` | `/api/mail/aliases` | — | List aliases / mailing lists and members |
+| `POST` | `/api/mail/aliases` | `{"alias": "team@example.com", "addresses": [...]}` | Create an alias / mailing list |
+| `DELETE` | `/api/mail/aliases` | `{"alias": "team@example.com"}` | Delete an alias / mailing list |
+| `POST`/`DELETE` | `/api/mail/aliases/members` | `{"alias": "...", "address": "..."}` | Add or remove an alias member |
+| `GET` | `/api/mail/queue` | — | List outbound mail queue |
+| `POST` | `/api/mail/queue/action` | `{"action": "retry"\|"hold"\|"unhold"\|"drop"\|"fail", "id": ""}` | Manage queued messages |
+| `GET` | `/api/mail/queue/{id}/dump` | — | Dump raw queued message metadata/content |
+| `GET`/`POST`/`DELETE` | `/api/mail/suppressions` | `{"account", "address", "reason"}` | List, add, or remove suppression entries |
+| `GET` | `/api/mail/server` | — | Get Mox version and config test status |
+| `POST` | `/api/mail/server/action` | `{"action": "configtest"\|"retrain"\|"checkupdate"}` | Run Mox maintenance actions |
 
 ---
 

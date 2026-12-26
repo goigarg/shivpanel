@@ -138,7 +138,6 @@ pre.box { background: var(--surface-2); border: 1px solid var(--border); border-
     <button class="nav-btn" data-tab="cron" onclick="switchTab('cron')">Cron Jobs</button>
     <button class="nav-btn" data-tab="api" onclick="switchTab('api')">API & Settings</button>
     <div class="aside-footer">
-      <a class="ext-link" id="linkAdmin" href="/admin/" target="_blank">↗ Mox Admin</a>
       <button class="nav-btn" onclick="doLogout()" style="color:var(--err)">Sign Out</button>
     </div>
   </aside>
@@ -275,20 +274,36 @@ async function renderOverview() {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+let mailSubTab = 'overview';
+
+function mailSubTabBar() {
+  const tabs = [
+    ['overview', 'Domains & Accounts'],
+    ['aliases', 'Aliases / Lists'],
+    ['queue', 'Queue'],
+    ['suppressions', 'Suppressions'],
+    ['server', 'Server'],
+  ];
+  return `<div class="db-tabs" style="margin-bottom:1rem">${tabs.map(([k, lbl]) => `<button class="btn sm ${mailSubTab===k?'primary':''}" onclick="mailSubTab='${k}';renderMail()">${lbl}</button>`).join('')}</div>`;
+}
+
 async function renderMail() {
   const c = document.getElementById('content');
   c.innerHTML = '<div class="muted">Loading…</div>';
   try {
+    if (mailSubTab === 'aliases') return await renderMailAliases(c);
+    if (mailSubTab === 'queue') return await renderMailQueue(c);
+    if (mailSubTab === 'suppressions') return await renderMailSuppressions(c);
+    if (mailSubTab === 'server') return await renderMailServer(c);
+
     const d = await api('/api/mail');
     const accOpts = d.accounts.map(a => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join('');
     c.innerHTML = `
       <div class="page-head">
         <h2>Mail</h2>
-        <div class="btn-row">
-          <a class="btn sm" href="/admin/" target="_blank">↗ Mox Admin</a>
-          <button class="btn sm" onclick="renderMail()">Refresh</button>
-        </div>
+        <button class="btn sm" onclick="renderMail()">Refresh</button>
       </div>
+      ${mailSubTabBar()}
       <div class="card">
         <div class="stat-label" style="margin-bottom:.7rem">Mail Domains</div>
         <div class="table-wrap"><table>
@@ -325,7 +340,7 @@ async function renderMail() {
               <td class="btn-row">
                 ${primaryEmail ? `<button class="btn sm primary" onclick="openWebmailFor('${esc(primaryEmail)}')">Webmail</button>` : ''}
                 <button class="btn sm" onclick="changeMailPw('${esc(a.name)}')">Password</button>
-                ${a.name==='admin'?'':`<button class="btn sm danger" onclick="rmAccount('${esc(a.name)}')">Delete</button>`}
+                ${a.name==='admin'?'':`<button class="btn sm" onclick="toggleMailAccount('${esc(a.name)}', false)">Disable</button><button class="btn sm" onclick="toggleMailAccount('${esc(a.name)}', true)">Enable</button><button class="btn sm danger" onclick="rmAccount('${esc(a.name)}')">Delete</button>`}
               </td>
             </tr>`;
             }).join('')}
@@ -344,6 +359,175 @@ async function renderMail() {
         </form>
       </div>`;
   } catch (e) { toast(e.message, 'err'); }
+}
+
+async function toggleMailAccount(acc, enable) {
+  const reason = enable ? '' : (prompt('Reason for disabling "' + acc + '":', 'Disabled by administrator') || '');
+  if (!enable && !reason) return;
+  try {
+    await api('/api/mail/accounts/' + encodeURIComponent(acc) + '/toggle', { method:'POST', body:{ enabled: enable, reason } });
+    toast(acc + (enable ? ' enabled' : ' disabled'));
+    renderMail();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function renderMailAliases(c) {
+  const d = await api('/api/mail/aliases');
+  c.innerHTML = `
+    <div class="page-head"><h2>Mail</h2><button class="btn sm" onclick="renderMail()">Refresh</button></div>
+    ${mailSubTabBar()}
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:.7rem">Aliases & Mailing Lists</div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Alias</th><th>Members</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${d.aliases.length ? d.aliases.map(al => `<tr>
+            <td class="mono"><strong>${esc(al.alias)}</strong></td>
+            <td>${al.addresses.map(m => `<span class="pill" style="margin:2px">${esc(m)} <button onclick="rmAliasMember('${esc(al.alias)}','${esc(m)}')" style="border:0;background:none;padding:0 0 0 4px;cursor:pointer;color:var(--muted)" title="Remove member">×</button></span>`).join('') || '<span class="muted">none</span>'}</td>
+            <td class="btn-row">
+              <button class="btn sm" onclick="addAliasMember('${esc(al.alias)}')">+ Member</button>
+              <button class="btn sm danger" onclick="rmAlias('${esc(al.alias)}')">Delete</button>
+            </td>
+          </tr>`).join('') : '<tr><td colspan="3" class="muted">No aliases or lists yet.</td></tr>'}
+        </tbody>
+      </table></div>
+      <form class="form-grid" style="margin-top:1rem" onsubmit="createAlias(event)">
+        <div><label>Alias Email</label><input id="alAddr" placeholder="team@example.com" required /></div>
+        <div><label>Member Addresses (comma-separated)</label><input id="alMembers" placeholder="alice@example.com, bob@example.com" required /></div>
+        <div><button class="btn primary" type="submit">Add Alias</button></div>
+      </form>
+    </div>`;
+}
+async function createAlias(e) {
+  e.preventDefault();
+  try {
+    await api('/api/mail/aliases', { method:'POST', body:{ alias: alAddr.value, addresses: alMembers.value } });
+    toast('Alias added');
+    renderMail();
+  } catch (err) { toast(err.message, 'err'); }
+}
+async function rmAlias(alias) {
+  if (!confirm('Delete alias ' + alias + '?')) return;
+  try { await api('/api/mail/aliases', { method:'DELETE', body:{ alias } }); toast('Deleted ' + alias); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function addAliasMember(alias) {
+  const m = prompt('Member email to add to ' + alias + ':');
+  if (!m) return;
+  try { await api('/api/mail/aliases/members', { method:'POST', body:{ alias, address: m } }); toast('Member added'); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmAliasMember(alias, address) {
+  if (!confirm(`Remove ${address} from ${alias}?`)) return;
+  try { await api('/api/mail/aliases/members', { method:'DELETE', body:{ alias, address } }); toast('Member removed'); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+
+async function renderMailQueue(c) {
+  const d = await api('/api/mail/queue');
+  c.innerHTML = `
+    <div class="page-head">
+      <h2>Mail</h2>
+      <div class="btn-row">
+        <button class="btn sm" onclick="queueAct('retry','')">Retry All Now</button>
+        <button class="btn sm" onclick="renderMail()">Refresh</button>
+      </div>
+    </div>
+    ${mailSubTabBar()}
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:.7rem">Outbound Queue (${d.items.length})</div>
+      ${d.items.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>ID</th><th>Details</th><th>Actions</th></tr></thead>
+        <tbody>${d.items.map(it => `<tr>
+          <td class="mono"><strong>${esc(it.id)}</strong></td>
+          <td class="mono" style="font-size:12px"><div>${esc(it.summary)}</div>${it.details.map(x => `<div class="muted">${esc(x)}</div>`).join('')}</td>
+          <td class="btn-row">
+            <button class="btn sm primary" onclick="queueAct('retry','${esc(it.id)}')">Retry</button>
+            <button class="btn sm" onclick="queueAct('${it.hold?'unhold':'hold'}','${esc(it.id)}')">${it.hold?'Unhold':'Hold'}</button>
+            <button class="btn sm" onclick="dumpQueue('${esc(it.id)}')">Dump</button>
+            <button class="btn sm danger" onclick="queueAct('drop','${esc(it.id)}')">Drop</button>
+          </td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : '<p class="muted" style="margin:0">Outbound queue is empty.</p>'}
+      <details style="margin-top:.85rem"><summary style="cursor:pointer;color:var(--muted);font-size:12px">Raw Output</summary><pre class="box">${esc(d.raw)}</pre></details>
+    </div>`;
+}
+async function queueAct(action, id) {
+  if (action === 'drop' && !confirm('Drop queued message ' + id + '?')) return;
+  try { await api('/api/mail/queue/action', { method:'POST', body:{ action, id } }); toast('Queue action done: ' + action); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function dumpQueue(id) {
+  openModal('Queue Message #' + id, '<div class="muted">Loading…</div>');
+  try { const r = await api('/api/mail/queue/' + encodeURIComponent(id) + '/dump'); document.getElementById('modalBody').innerHTML = `<pre class="box" style="max-height:65vh">${esc(r.dump)}</pre>`; }
+  catch (err) { document.getElementById('modalBody').innerHTML = `<div style="color:var(--err)">${esc(err.message)}</div>`; }
+}
+
+async function renderMailSuppressions(c) {
+  const [d, mail] = await Promise.all([api('/api/mail/suppressions'), api('/api/mail')]);
+  const accOpts = mail.accounts.map(a => `<option value="${esc(a.name)}">${esc(a.name)}</option>`).join('');
+  c.innerHTML = `
+    <div class="page-head"><h2>Mail</h2><button class="btn sm" onclick="renderMail()">Refresh</button></div>
+    ${mailSubTabBar()}
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:.7rem">Suppressed Addresses (${d.items.length})</div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Account</th><th>Address</th><th>Reason</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${d.items.length ? d.items.map(it => `<tr>
+            <td class="mono">${esc(it.account)}</td>
+            <td class="mono"><strong>${esc(it.address)}</strong></td>
+            <td class="muted">${esc(it.reason || it.manual)}</td>
+            <td><button class="btn sm danger" onclick="rmSuppression('${esc(it.account)}','${esc(it.address)}')">Remove</button></td>
+          </tr>`).join('') : '<tr><td colspan="4" class="muted">No suppressed addresses.</td></tr>'}
+        </tbody>
+      </table></div>
+      <form class="form-grid" style="margin-top:1rem" onsubmit="addSuppression(event)">
+        <div><label>Account</label><select id="supAcc">${accOpts}</select></div>
+        <div><label>Address</label><input id="supAddr" placeholder="bounced@example.com" required /></div>
+        <div><label>Reason</label><input id="supReason" placeholder="Hard bounce" /></div>
+        <div><button class="btn primary" type="submit">Suppress</button></div>
+      </form>
+    </div>`;
+}
+async function addSuppression(e) {
+  e.preventDefault();
+  try { await api('/api/mail/suppressions', { method:'POST', body:{ account: supAcc.value, address: supAddr.value, reason: supReason.value } }); toast('Suppression added'); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function rmSuppression(account, address) {
+  if (!confirm(`Remove suppression for ${address}?`)) return;
+  try { await api('/api/mail/suppressions', { method:'DELETE', body:{ account, address } }); toast('Suppression removed'); renderMail(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+
+async function renderMailServer(c) {
+  const d = await api('/api/mail/server');
+  c.innerHTML = `
+    <div class="page-head"><h2>Mail</h2><button class="btn sm" onclick="renderMail()">Refresh</button></div>
+    ${mailSubTabBar()}
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:.65rem">Mox Server Status</div>
+      <div class="btn-row" style="margin-bottom:.85rem">
+        <span class="pill ${d.config_ok?'ok':'bad'}">● Config: ${d.config_ok?'OK':'error'}</span>
+        <span class="pill mono">${esc(d.version.replace(/\n/g,' · '))}</span>
+      </div>
+      <div class="btn-row">
+        <button class="btn sm primary" onclick="mailServerAct('configtest')">Run Config Test</button>
+        <button class="btn sm" onclick="mailServerAct('retrain')">Retrain Spam Filter</button>
+        <button class="btn sm" onclick="mailServerAct('checkupdate')">Check Mox Updates</button>
+      </div>
+      <pre class="box" id="mailSrvOut" style="margin-top:.85rem">${esc(d.config_output)}</pre>
+    </div>`;
+}
+async function mailServerAct(action) {
+  const out = document.getElementById('mailSrvOut');
+  if (out) out.textContent = 'Running ' + action + '…';
+  try {
+    const r = await api('/api/mail/server/action', { method:'POST', body:{ action } });
+    if (out) out.textContent = r.output || (r.ok ? 'OK' : 'Failed');
+    toast(action + (r.ok ? ' completed' : ' returned warnings'), r.ok ? 'ok' : 'err');
+  } catch (err) { toast(err.message, 'err'); }
 }
 
 async function addDomain(e) {
@@ -1841,7 +2025,6 @@ async function changePanelPw(e) {
     document.title = CFG.panel_name;
     document.getElementById('loginBrand').textContent = CFG.panel_name;
     document.getElementById('sideBrand').textContent = CFG.panel_name;
-    document.getElementById('linkAdmin').href = '/admin/';
     document.getElementById('versionBadge').textContent = CFG.version ? 'v' + CFG.version : '';
   } catch {}
   api('/api/me').then(r => r.authenticated ? showApp() : showLogin()).catch(() => showLogin());

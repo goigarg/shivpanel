@@ -397,6 +397,22 @@ class ShivPanelTests(unittest.TestCase):
         self.assertEqual(len(summary["issues"]), 1)
         self.assertEqual(len(summary["warnings"]), 1)
 
+    def test_parse_mox_queue_and_suppressions(self) -> None:
+        q = self.app.parse_mox_queue("messages:\n- 42 from=a@example.com to=b@example.org hold=true\n  attempts: 2\n")
+        self.assertEqual(len(q), 1)
+        self.assertEqual(q[0]["id"], "42")
+        self.assertTrue(q[0]["hold"])
+        self.assertEqual(q[0]["details"], ["attempts: 2"])
+        self.assertEqual(self.app.parse_mox_queue("messages:\n(none)\n"), [])
+
+        sup = self.app.parse_mox_suppressions(
+            "suppressions (...):\nadmin\tbounce@example.org\ttrue\t2026-12-26\tbounce@example.org\thard bounce\n"
+        )
+        self.assertEqual(len(sup), 1)
+        self.assertEqual(sup[0]["account"], "admin")
+        self.assertEqual(sup[0]["address"], "bounce@example.org")
+        self.assertEqual(sup[0]["reason"], "hard bounce")
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},
