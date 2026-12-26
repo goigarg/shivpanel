@@ -280,9 +280,11 @@ def _find_service_pids(name: str) -> list[int]:
             exe = os.path.basename(parts[0])
             if needle == "mox" and exe == "mox" and ("serve" in parts[1:]):
                 pids.append(pid)
-            elif needle == "nginx" and exe == "nginx":
-                # Only count master or any nginx process; prefer master for signaling
-                if "master" in cmdline or not pids:
+            elif needle == "nginx" and (exe == "nginx" or exe.startswith("nginx:")):
+                # Prefer master process for signaling; match rewritten cmdline like "nginx: master process nginx"
+                if "master" in cmdline:
+                    pids.insert(0, pid)
+                else:
                     pids.append(pid)
             elif needle == "php-fpm" and exe.startswith("php-fpm"):
                 pids.append(pid)

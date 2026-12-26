@@ -122,6 +122,7 @@ cp config.example.env config.env
 docker compose --env-file config.env up -d --build
 ```
 
+- **Multi-arch official Mox binary:** copies `/bin/mox` directly from `r.xmox.nl/mox:latest` (no `gcompat` needed; measured ~55 MiB idle RAM for the full stack in Alpine Docker).
 - **Credentials & summary:** `docker exec shivpanel cat /opt/shivpanel/install-summary.txt`
 - **Logs:** `docker logs -f shivpanel`
 - **Optional Unbound inside Docker:** `INSTALL_UNBOUND=yes docker compose --env-file config.env up -d --build`
