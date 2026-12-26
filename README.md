@@ -241,7 +241,8 @@ Add these secrets under **Settings → Secrets and variables → Actions**:
 | --- | --- | --- |
 | `VPS_HOST` | Yes | Server IP or hostname |
 | `VPS_USER` | Yes | SSH user (e.g. `root` or deploy user) |
-| `VPS_SSH_KEY` | Yes | Private Ed25519 key dedicated to GitHub Actions |
+| `VPS_SSH_KEY` | One of key/pass | Private Ed25519 key dedicated to GitHub Actions *(recommended)* |
+| `VPS_PASSWORD` | One of key/pass | SSH password (used via `sshpass -e` if `VPS_SSH_KEY` is unset) |
 | `VPS_PORT` | No | SSH port (default `22`) |
 | `VPS_KNOWN_HOSTS` | No | Output of `ssh-keyscan -H <host>` for strict host-key verification |
 | `PANEL_DIR` | No | Install directory (default `/opt/shivpanel`) |
