@@ -1,0 +1,41 @@
+<section x-show="$store.app.tab === 'logs'" x-cloak x-data="logsView()" @sp:tab.window="if ($event.detail.tab === 'logs') load()">
+  <div class="page-head">
+    <h2>Logs &amp; Security</h2>
+    <div class="btn-row">
+      <button class="btn sm" @click="load()">Refresh</button>
+      <button class="btn sm danger" @click="clear()">Clear Logs</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-bottom:.85rem">
+      <select style="width:140px;padding:.38rem .55rem" x-model="level" @change="load()">
+        <option value="">All levels</option>
+        <option value="info">Info</option>
+        <option value="warn">Warnings</option>
+        <option value="error">Errors</option>
+      </select>
+      <input style="width:240px;padding:.38rem .6rem" placeholder="Search event, IP, or detail…" x-model="q" @keydown.enter="load()" />
+      <button class="btn sm" @click="load()">Filter</button>
+      <span class="muted" style="font-size:12px;margin-left:auto" x-text="logs.length + ' event(s) shown (keeps latest 1,000)'"></span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:140px">Time (UTC)</th><th style="width:76px">Level</th><th style="width:155px">Event</th><th style="width:130px">IP</th><th>Detail</th></tr></thead>
+        <tbody>
+          <template x-for="row in logs" :key="row.id">
+            <tr>
+              <td class="mono muted" style="font-size:11.5px;white-space:nowrap" :title="fmtTimeAgo(row.ts)" x-text="fmtUtc(row.ts)"></td>
+              <td><span class="pill" :class="row.level === 'error' ? 'bad' : (row.level === 'warn' ? 'accent' : 'ok')" x-text="row.level"></span></td>
+              <td class="mono" style="font-size:12px" x-text="row.event"></td>
+              <td class="mono muted" style="font-size:12px" x-text="row.ip || '—'"></td>
+              <td style="font-size:12.5px" x-text="row.detail || '—'"></td>
+            </tr>
+          </template>
+          <tr x-show="!loading && !logs.length"><td colspan="5" class="muted">No matching log events.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

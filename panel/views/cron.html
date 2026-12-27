@@ -1,0 +1,92 @@
+<section x-show="$store.app.tab === 'cron'" x-cloak x-data="cronView()" @sp:tab.window="if ($event.detail.tab === 'cron') load()">
+  <div class="page-head">
+    <h2>Cron Jobs</h2>
+    <div class="btn-row">
+      <span class="pill" :class="cronService === 'active' ? 'ok' : 'bad'" x-text="'● crond: ' + cronService"></span>
+      <button class="btn sm" @click="load()">Refresh</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <form class="form-grid" @submit.prevent="add()">
+      <div><label>Job Name</label><input x-model="form.name" placeholder="Daily SQLite backup" required /></div>
+      <div>
+        <label>Preset</label>
+        <select @change="if ($event.target.value) form.schedule = $event.target.value">
+          <template x-for="[val, label] in presets" :key="val">
+            <option :value="val" x-text="label"></option>
+          </template>
+        </select>
+      </div>
+      <div><label>Schedule</label><input class="mono" x-model="form.schedule" placeholder="0 3 * * *" required /></div>
+      <div style="grid-column:1 / -1"><label>Command</label><input class="mono" x-model="form.command" placeholder="php /var/www/example.com/public/cron.php" required /></div>
+      <div><button class="btn primary" type="submit">Add Cron Job</button></div>
+    </form>
+    <p class="muted" style="margin:.7rem 0 0;font-size:12px" x-show="crontabAvailable">
+      Synced to root's crontab inside a managed <code>SHIVPANEL_CRON</code> block (preserves your own entries).
+    </p>
+    <p style="color:var(--err);margin:.7rem 0 0;font-size:12.5px" x-show="!crontabAvailable">
+      <code>crontab</code> binary not found on this host.
+    </p>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Schedule</th><th>Command</th><th>Last Run</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          <template x-for="j in jobs" :key="j.id">
+            <tr>
+              <td><strong x-text="j.name"></strong></td>
+              <td><span class="pill accent mono" x-text="j.schedule"></span></td>
+              <td class="mono muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="j.command" x-text="j.command"></td>
+              <td class="muted">
+                <span x-text="fmtTimeAgo(j.last_run)"></span>
+                <span class="pill" :class="j.last_status === 'ok' ? 'ok' : 'bad'" style="margin-left:4px" x-show="j.last_status" x-text="j.last_status"></span>
+              </td>
+              <td><span class="pill" :class="j.enabled ? 'ok' : 'bad'" x-text="j.enabled ? 'active' : 'paused'"></span></td>
+              <td class="btn-row">
+                <button class="btn sm" @click="run(j)">Run</button>
+                <button class="btn sm" @click="openEdit(j)">Edit</button>
+                <button class="btn sm" @click="toggle(j)" x-text="j.enabled ? 'Disable' : 'Enable'"></button>
+                <button class="btn sm danger" @click="remove(j)">Delete</button>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!loading && !jobs.length"><td colspan="6" class="muted">No cron jobs yet. Add one above.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="modal-overlay" x-show="editModal" x-cloak @click.self="editModal = false" @keydown.escape.window="editModal = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3>Edit Cron Job</h3><button class="btn sm" @click="editModal = false">Close</button></div>
+      <form @submit.prevent="saveEdit()" style="display:grid;gap:.8rem">
+        <div><label>Job Name</label><input x-model="editForm.name" required /></div>
+        <div><label>Schedule</label><input class="mono" x-model="editForm.schedule" required /></div>
+        <div><label>Command</label><input class="mono" x-model="editForm.command" required /></div>
+        <label style="display:flex;align-items:center;gap:.45rem;margin:0"><input type="checkbox" style="width:auto" x-model="editForm.enabled" /> Enabled</label>
+        <div class="btn-row"><button class="btn primary" type="submit">Save Changes</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" x-show="runModal.open" x-cloak @click.self="runModal.open = false" @keydown.escape.window="runModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="runModal.title"></h3>
+        <button class="btn sm" @click="runModal.open = false">Close</button>
+      </div>
+      <div class="muted" x-show="runModal.running">Executing (timeout 60s)…</div>
+      <div x-show="!runModal.running && !runModal.error">
+        <div class="btn-row" style="margin-bottom:.6rem">
+          <span class="pill" :class="runModal.ok ? 'ok' : 'bad'" x-text="runModal.status"></span>
+          <span class="muted" x-text="'Duration: ' + runModal.duration + ' ms'"></span>
+        </div>
+        <pre class="box" x-text="runModal.output || '(no output)'"></pre>
+      </div>
+      <div style="color:var(--err)" x-show="runModal.error" x-text="runModal.error"></div>
+    </div>
+  </div>
+</section>

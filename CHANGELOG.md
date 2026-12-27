@@ -4,7 +4,14 @@ All notable changes to ShivPanel are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.2.3] - 2026-12-27
+## [1.2.4] - 2026-12-28
+
+### Changed
+- **Modular panel structure**: split monolithic `panel/app.py` (~3,700 lines) and `panel/index.html` (~2,150 lines) into focused modules under `panel/core/`, `panel/routes/`, `panel/views/`, and `panel/static/` (separate files for config, system, mail, webmail, websites, file manager, databases, and cron). Vendored **Alpine.js 3.14.9** locally (`panel/static/vendor/alpine.min.js`, ~15 KB gzipped, zero npm/build step/CDN) and migrated all 8 tabs from `innerHTML` string templates to declarative Alpine.js views. Updated `Dockerfile`, `install.sh`, `.github/workflows/deploy.yml`, `.github/workflows/ci.yml`, and `docs/architecture.md`.
+
+### Added
+- **Streaming File Manager uploads & one-step Upload & Unzip**: `POST /api/sites/{domain}/upload` now accepts raw binary streams (`application/octet-stream`, 64 KB chunks to temp file) up to **50 MB** with a live progress bar (keeping backward-compatible JSON base64 uploads), plus a dedicated **Upload & Unzip** toolbar button and **Unzip** modal supporting destination folder selection (`Current folder` or new subfolder) and optional `.zip` deletion after extraction. Raised `safe_unzip()` safety limit to **150 MB** uncompressed and added `BadZipFile`/null-byte checks.
+- **Security hardening & audit logs**: added `core/security.py`, `routes/logs.py`, and the **Logs** tab (`views/logs.html`, `static/logs.js`) backed by SQLite (keeps latest 1,000 events, echoes to `stderr`). Switched login throttling to persistent SQLite-backed per-IP (**5 fails / 15 min lockout** with `Retry-After` and exponential backoff) plus global brute-force cap; fixed `X-Forwarded-For` spoofing (only trusted from loopback peers, rightmost non-loopback IP); added `Content-Security-Policy`, `Referrer-Policy`, `Permissions-Policy`, `COOP`, and `CORP` headers; added `Origin` / `Sec-Fetch-Site` checks on cookie writes; sanitized `Content-Disposition` headers; restricted unauthenticated `/api/config` to `panel_name` + `version`; raised panel password change minimum to 10 characters; masked raw 500 exception messages; hid Python version in `Server:` header; and wrapped cookie parsing against malformed headers.
 
 ### Fixed
 - **Webmail hang / stuck `imapserve` processes**: replaced `imaplib.IMAP4_stream` + `mox admin imapserve` with a direct Unix-socket `_MoxCtlIMAP4` client talking to `/home/mox/data/ctl`. Reads `ok\n` one byte at a time so coalesced `* PREAUTH ...` greetings are never discarded (eliminating the ~20-30% hang rate and per-request subprocess overhead). Adds a 30s socket timeout and an `AF_UNIX` regression test reproducing the coalesced packet.

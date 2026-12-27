@@ -98,8 +98,12 @@ jobs:
             SCP_CMD=(sshpass -e scp -P "${PORT}" -o "StrictHostKeyChecking=${HOST_KEY_OPT}" -o "PubkeyAuthentication=no")
           fi
 
-          # Upload to staging files first so a failed transfer never breaks the running panel
-          "${SCP_CMD[@]}" panel/app.py panel/index.html "${VPS_USER}@${VPS_HOST}:/tmp/"
+          # Upload to staging directory first so a failed transfer never breaks the running panel
+          tar -czf /tmp/shivpanel_deploy.tar.gz \
+            --exclude='__pycache__' --exclude='*.pyc' \
+            -C panel app.py index.html core routes views static
+          "${SCP_CMD[@]}" /tmp/shivpanel_deploy.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/shivpanel_deploy.tar.gz"
+          rm -f /tmp/shivpanel_deploy.tar.gz
 
           "${SSH_CMD[@]}" "${VPS_USER}@${VPS_HOST}" \
             "TARGET_DIR='${TARGET_DIR}' PANEL_PORT='${PORT_CHECK}' bash -s" <<'REMOTE'
@@ -107,12 +111,23 @@ jobs:
 
           [[ -d "${TARGET_DIR}" ]] || { echo "Target directory ${TARGET_DIR} not found. Run install.sh first."; exit 1; }
 
-          # Validate syntax before swapping in place
-          python3 -m py_compile /tmp/app.py
+          STAGE="$(mktemp -d /tmp/sp_deploy.XXXXXX)"
+          trap 'rm -rf "${STAGE}" /tmp/shivpanel_deploy.tar.gz' EXIT
+          tar -xzf /tmp/shivpanel_deploy.tar.gz -C "${STAGE}"
 
-          install -m 755 /tmp/app.py "${TARGET_DIR}/app.py"
-          install -m 644 /tmp/index.html "${TARGET_DIR}/index.html"
-          rm -f /tmp/app.py /tmp/index.html
+          # Validate syntax of every Python module before swapping in place
+          python3 -m compileall -q "${STAGE}"
+
+          install -m 755 "${STAGE}/app.py" "${TARGET_DIR}/app.py"
+          install -m 644 "${STAGE}/index.html" "${TARGET_DIR}/index.html"
+          for sub in core routes views static; do
+            rm -rf "${TARGET_DIR}/${sub}.new"
+            cp -r "${STAGE}/${sub}" "${TARGET_DIR}/${sub}.new"
+            find "${TARGET_DIR}/${sub}.new" -type d -exec chmod 755 {} +
+            find "${TARGET_DIR}/${sub}.new" -type f -exec chmod 644 {} +
+            rm -rf "${TARGET_DIR}/${sub}"
+            mv "${TARGET_DIR}/${sub}.new" "${TARGET_DIR}/${sub}"
+          done
 
           # Restart ShivPanel cleanly (preserves config.json, panel.db, Mox, sites, and SQLite DBs)
           if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then

@@ -319,6 +319,20 @@ class ShivPanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.safe_unzip(evil_zip, pub, base)
 
+        fake_info = zipfile.ZipInfo("safe.txt")
+        fake_info.filename = "a\x00b.txt"
+        with mock.patch.object(zipfile.ZipFile, "infolist", return_value=[fake_info]):
+            with self.assertRaises(ValueError):
+                self.app.safe_unzip(good_zip, pub, base)
+
+        bad_zip = pub / "corrupt.zip"
+        bad_zip.write_bytes(b"not a zip archive")
+        with self.assertRaises(ValueError):
+            self.app.safe_unzip(bad_zip, pub, base)
+
+        with self.assertRaises(ValueError):
+            self.app.safe_unzip(good_zip, self.base / "outside", base)
+
     def test_sqlite_editor_ddl_and_helpers(self) -> None:
         self.assertEqual(self.app.quote_ident('a"b'), '"a""b"')
         self.assertEqual(self.app.validate_sql_ident("users_1"), "users_1")
@@ -348,7 +362,8 @@ class ShivPanelTests(unittest.TestCase):
             self.assertIn("a@example.test", dump)
 
     def test_webmail_parsing_and_attachment(self) -> None:
-        msg = self.app.email.message.EmailMessage()
+        import email.message
+        msg = email.message.EmailMessage()
         msg["From"] = "Alice <alice@example.test>"
         msg["To"] = "bob@example.test"
         msg["Subject"] = "Hello =?UTF-8?Q?ShivPanel?="
@@ -498,7 +513,8 @@ class ShivPanelTests(unittest.TestCase):
                 raise AssertionError(f"unexpected cmd {cmd}")
 
         fake = FakeImap()
-        with mock.patch.object(self.app, "open_mox_imap") as mp:
+        import core.webmail as wm_mod
+        with mock.patch.object(wm_mod, "open_mox_imap") as mp:
             mp.return_value.__enter__.return_value = fake
             res = self.app.webmail_list_messages("admin@example.test", "Inbox")
         self.assertEqual([m["subject"] for m in res["messages"]], ["Newest", "Middle", "Oldest"])
@@ -581,33 +597,82 @@ class ShivPanelTests(unittest.TestCase):
         self.assertIn("MonitorDNSBLs:", cleared)
 
     def test_service_helpers_systemd_and_openrc(self) -> None:
-        with mock.patch.object(self.app, "run_cmd", return_value=(0, "active\n", "")) as m:
+        import core.system as sys_mod
+        with mock.patch.object(sys_mod, "run_cmd", return_value=(0, "active\n", "")) as m:
             self.assertEqual(self.app.service_state("nginx"), "active")
             m.assert_called_with(["systemctl", "is-active", "nginx"], timeout=5)
             self.app.service_action("nginx", "reload")
             m.assert_called_with(["systemctl", "reload", "nginx"], timeout=20)
 
         openrc_app = _load_app(self.base, {"init_system": "openrc"})
-        with mock.patch.object(openrc_app, "run_cmd", return_value=(0, " * status: started\n", "")) as m:
+        with mock.patch.object(sys_mod, "run_cmd", return_value=(0, " * status: started\n", "")) as m:
             self.assertEqual(openrc_app.service_state("nginx"), "active")
             m.assert_called_with(["rc-service", "nginx", "status"], timeout=5)
             openrc_app.service_action("mox", "restart")
             m.assert_called_with(["rc-service", "mox", "restart"], timeout=20)
 
         docker_app = _load_app(self.base, {"init_system": "docker"})
-        with mock.patch.object(docker_app, "_find_service_pids", return_value=[4242]):
+        with mock.patch.object(sys_mod, "_find_service_pids", return_value=[4242]):
             self.assertEqual(docker_app.service_state("mox"), "active")
-        with mock.patch.object(docker_app, "_find_service_pids", return_value=[]):
+        with mock.patch.object(sys_mod, "_find_service_pids", return_value=[]):
             self.assertEqual(docker_app.service_state("unbound"), "inactive")
-        with mock.patch.object(docker_app, "run_cmd", return_value=(0, "", "")) as m:
+        with mock.patch.object(sys_mod, "run_cmd", return_value=(0, "", "")) as m:
             docker_app.service_action("nginx", "reload")
             m.assert_called_with(["nginx", "-s", "reload"], timeout=20)
         with (
-            mock.patch.object(docker_app, "_find_service_pids", return_value=[4242]),
-            mock.patch.object(docker_app.os, "kill") as mk,
+            mock.patch.object(sys_mod, "_find_service_pids", return_value=[4242]),
+            mock.patch.object(sys_mod.os, "kill") as mk,
         ):
             docker_app.service_action("mox", "restart")
-            mk.assert_called_with(4242, docker_app.signal.SIGTERM)
+            mk.assert_called_with(4242, sys_mod.signal.SIGTERM)
+
+    def test_security_ip_origin_headers_and_logs(self) -> None:
+        # Ignore spoofed X-Forwarded-For from non-loopback peer
+        self.assertEqual(
+            self.app.resolve_client_ip({"X-Forwarded-For": "1.2.3.4"}, "203.0.113.9"),
+            "203.0.113.9",
+        )
+        # Trust rightmost non-loopback IP when proxied from loopback
+        self.assertEqual(
+            self.app.resolve_client_ip({"X-Forwarded-For": "9.9.9.9, 198.51.100.7"}, "127.0.0.1"),
+            "198.51.100.7",
+        )
+
+        # Origin / Sec-Fetch-Site CSRF guards
+        self.assertTrue(self.app.check_same_origin({"Host": "panel.example.test", "Origin": "https://panel.example.test"}))
+        self.assertFalse(self.app.check_same_origin({"Host": "panel.example.test", "Origin": "https://evil.example"}))
+        self.assertFalse(self.app.check_same_origin({"Host": "panel.example.test", "Sec-Fetch-Site": "cross-site"}))
+
+        # Header injection guard in Content-Disposition
+        cd = self.app.safe_content_disposition("attachment", 'bad\r\n"name\\.txt')
+        self.assertNotIn("\r", cd)
+        self.assertNotIn("\n", cd)
+        self.assertIn('filename="badname.txt"', cd)
+
+        # Persistent SQLite-backed login throttling
+        ip = "198.51.100.42"
+        t0 = 1_800_000_000
+        self.assertEqual(self.app.check_login_allowed(ip, now=t0), (True, 0, ""))
+        for i in range(4):
+            cnt, delay = self.app.record_login_failure(ip, now=t0 + i)
+            self.assertEqual(cnt, i + 1)
+            self.assertGreater(delay, 0)
+            self.assertTrue(self.app.check_login_allowed(ip, now=t0 + i)[0])
+        self.app.record_login_failure(ip, now=t0 + 4)
+        allowed, retry_after, reason = self.app.check_login_allowed(ip, now=t0 + 10)
+        self.assertFalse(allowed)
+        self.assertEqual(reason, "ip_locked")
+        self.assertGreater(retry_after, 800)
+        self.app.clear_login_failures(ip)
+        self.assertTrue(self.app.check_login_allowed(ip, now=t0 + 10)[0])
+
+        # Audit logs persistence, filtering, and clearing
+        self.app.log_event("info", "login_ok", "Admin signed in", ip=ip, actor="admin")
+        self.app.log_event("warn", "login_fail", "Invalid password", ip="203.0.113.5")
+        self.assertEqual(len(self.app.list_logs(level="warn")), 1)
+        self.assertEqual(len(self.app.list_logs(q="Admin")), 1)
+        self.assertEqual(self.app.clear_logs(), 2)
+        self.assertEqual(self.app.list_logs(), [])
 
 
 if __name__ == "__main__":

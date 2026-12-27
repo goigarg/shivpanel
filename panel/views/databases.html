@@ -1,0 +1,293 @@
+<section x-show="$store.app.tab === 'dbs'" x-cloak x-data="databasesView()" @sp:tab.window="if ($event.detail.tab === 'dbs') loadList()">
+  <!-- Database list view -->
+  <template x-if="!activeDb">
+    <div>
+      <div class="page-head">
+        <h2>SQLite Databases</h2>
+        <button class="btn sm" @click="loadList()">Refresh</button>
+      </div>
+
+      <div class="card">
+        <form class="form-grid" @submit.prevent="createDb()">
+          <div><label>New Database Name</label><input x-model="newDbName" placeholder="myapp" required /></div>
+          <div><button class="btn primary" type="submit">Create SQLite DB</button></div>
+        </form>
+        <p class="muted" style="margin:.65rem 0 0;font-size:12px">
+          Stored in <code class="mono" x-text="dbDir + '/<name>.db'"></code> (WAL mode, <code x-text="$store.app.cfg.web_user || 'www-data'"></code> writable).
+          PHP PDO: <code x-text="`new PDO('sqlite:${dbDir}/<name>.db')`"></code>
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Path</th><th>Tables</th><th>Size</th><th>Actions</th></tr></thead>
+            <tbody>
+              <template x-for="db in databases" :key="db.name">
+                <tr>
+                  <td class="mono"><strong x-text="db.name"></strong></td>
+                  <td class="mono muted" x-text="db.path"></td>
+                  <td x-text="db.tables"></td>
+                  <td class="muted" x-text="fmtBytes(db.size)"></td>
+                  <td class="btn-row">
+                    <button class="btn sm primary" @click="openDb(db.name)">Open Editor</button>
+                    <a class="btn sm" :href="'/panel/api/dbs/' + encodeURIComponent(db.name) + '/export'">Export .sql</a>
+                    <a class="btn sm" :href="'/panel/api/dbs/' + encodeURIComponent(db.name) + '/download'">Download .db</a>
+                    <button class="btn sm danger" @click="removeDb(db.name)">Delete</button>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="!loading && !databases.length"><td colspan="5" class="muted">No SQLite databases yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Database editor view -->
+  <template x-if="activeDb">
+    <div>
+      <div class="page-head">
+        <div class="btn-row">
+          <button class="btn sm" @click="activeDb = ''; loadList()">← Databases</button>
+          <h2 style="margin:0" class="mono" x-text="activeDb + '.db'"></h2>
+          <span class="pill muted" x-text="fmtBytes(dbSize)"></span>
+        </div>
+        <div class="btn-row">
+          <a class="btn sm" :href="'/panel/api/dbs/' + encodeURIComponent(activeDb) + '/export'">Export .sql</a>
+          <label class="btn sm" style="margin:0;cursor:pointer">Import .sql<input type="file" accept=".sql,.txt" style="display:none" @change="importSql($event.target.files[0]); $event.target.value = ''" /></label>
+          <a class="btn sm" :href="'/panel/api/dbs/' + encodeURIComponent(activeDb) + '/download'">Download .db</a>
+          <button class="btn sm" @click="openDb(activeDb, table, view)">Refresh</button>
+        </div>
+      </div>
+
+      <div class="db-layout">
+        <div class="card" style="padding:.85rem">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.55rem">
+            <span class="stat-label" x-text="'Tables (' + tables.length + ')'"></span>
+            <button class="btn sm primary" @click="openNewTable()">+ Table</button>
+          </div>
+          <template x-for="t in tables" :key="t.name">
+            <button class="db-tbl-btn" :class="{ active: t.name === table }" @click="selectTable(t.name)">
+              <span x-text="t.name"></span>
+              <span class="muted" x-text="t.rows"></span>
+            </button>
+          </template>
+          <div class="muted" style="font-size:12px;padding:.4rem" x-show="!tables.length">No tables yet</div>
+        </div>
+
+        <div class="card">
+          <div class="db-tabs">
+            <button class="btn sm" :class="{ primary: view === 'browse' }" :disabled="!table" @click="switchView('browse')">Browse</button>
+            <button class="btn sm" :class="{ primary: view === 'structure' }" :disabled="!table" @click="switchView('structure')">Structure</button>
+            <button class="btn sm" :class="{ primary: view === 'sql' }" @click="switchView('sql')">SQL</button>
+          </div>
+
+          <div style="color:var(--err)" x-show="paneError" x-text="paneError"></div>
+
+          <!-- Browse tab -->
+          <div x-show="view === 'browse' && table && !paneError">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.75rem">
+              <div class="btn-row">
+                <button class="btn sm primary" @click="openRowModal('insert')">+ Insert Row</button>
+                <input placeholder="Search rows…" style="width:180px;padding:.32rem .6rem" x-model="search" @keydown.enter="offset = 0; loadBrowse()" />
+                <button class="btn sm" @click="offset = 0; loadBrowse()">Filter</button>
+              </div>
+              <div class="btn-row muted" style="font-size:12px">
+                <span x-text="rangeText"></span>
+                <select style="width:auto;padding:.24rem .45rem;font-size:12px" x-model.number="limit" @change="offset = 0; loadBrowse()">
+                  <option value="25">25/page</option>
+                  <option value="50">50/page</option>
+                  <option value="100">100/page</option>
+                </select>
+                <button class="btn sm" :disabled="offset <= 0" @click="offset = Math.max(0, offset - limit); loadBrowse()">Prev</button>
+                <button class="btn sm" :disabled="offset + limit >= total" @click="offset += limit; loadBrowse()">Next</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <template x-for="col in columns" :key="col.name">
+                      <th style="cursor:pointer;white-space:nowrap" @click="sortBy(col.name)">
+                        <span x-text="col.name"></span>
+                        <span x-show="col.pk"> 🔑</span>
+                        <span x-show="sort === col.name" x-text="dir === 'asc' ? ' ▲' : ' ▼'"></span>
+                      </th>
+                    </template>
+                    <th style="width:110px">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="(row, idx) in rows" :key="row.rowid">
+                    <tr>
+                      <template x-for="(val, ci) in row.values" :key="ci">
+                        <td class="mono" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="val === null ? 'NULL' : val">
+                          <span x-show="val === null" class="muted" style="font-style:italic">NULL</span>
+                          <span x-show="val !== null" x-text="val"></span>
+                        </td>
+                      </template>
+                      <td class="btn-row">
+                        <button class="btn sm" @click="openRowModal('edit', idx)">Edit</button>
+                        <button class="btn sm danger" @click="deleteRow(row.rowid)">Del</button>
+                      </td>
+                    </tr>
+                  </template>
+                  <tr x-show="!rows.length"><td :colspan="columns.length + 1" class="muted">No rows found.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Structure tab -->
+          <div x-show="view === 'structure' && table && schema && !paneError">
+            <template x-if="schema">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+                  <div class="muted" x-text="`${schema.rows} row(s) · ${schema.columns.length} column(s)`"></div>
+                  <button class="btn sm danger" @click="dropTable(schema.table)">Drop Table</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Column</th><th>Type</th><th>Not Null</th><th>Default</th><th>PK</th></tr></thead>
+                    <tbody>
+                      <template x-for="col in schema.columns" :key="col.name">
+                        <tr>
+                          <td class="mono"><strong x-text="col.name"></strong></td>
+                          <td><span class="pill accent mono" x-text="col.type || 'ANY'"></span></td>
+                          <td x-text="col.notnull ? 'YES' : 'no'"></td>
+                          <td class="mono muted" x-text="col.default === null ? '—' : col.default"></td>
+                          <td x-text="col.pk ? '🔑' : ''"></td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+                <form class="form-grid" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)" @submit.prevent="addColumn()">
+                  <div><label>Add Column</label><input class="mono" x-model="newCol.name" placeholder="created_at" required /></div>
+                  <div>
+                    <label>Type</label>
+                    <select x-model="newCol.type">
+                      <option>TEXT</option><option>INTEGER</option><option>REAL</option><option>BLOB</option><option>NUMERIC</option>
+                    </select>
+                  </div>
+                  <div><label>Default (optional)</label><input class="mono" x-model="newCol.default" placeholder="NULL or value" /></div>
+                  <div><button class="btn primary" type="submit">Add Column</button></div>
+                </form>
+                <div x-show="schema.indexes.length">
+                  <div class="stat-label" style="margin-top:1.1rem">Indexes</div>
+                  <div class="btn-row" style="margin-top:.4rem">
+                    <template x-for="ix in schema.indexes" :key="ix.name">
+                      <span class="pill mono" x-text="`${ix.name}${ix.unique ? ' (UNIQUE)' : ''}: ${ix.columns.join(', ')}`"></span>
+                    </template>
+                  </div>
+                </div>
+                <div class="stat-label" style="margin-top:1.1rem">CREATE TABLE SQL</div>
+                <pre class="box" x-text="schema.sql"></pre>
+              </div>
+            </template>
+          </div>
+
+          <!-- SQL tab -->
+          <div x-show="view === 'sql' && !paneError">
+            <div class="btn-row" style="margin-bottom:.55rem">
+              <button class="btn sm" x-show="sampleTable" @click="sqlText = `SELECT * FROM &quot;${sampleTable}&quot; LIMIT 50;`">SELECT</button>
+              <button class="btn sm" x-show="sampleTable" @click="sqlText = `SELECT COUNT(*) AS total FROM &quot;${sampleTable}&quot;;`">COUNT</button>
+              <button class="btn sm" @click="sqlText = 'PRAGMA table_list;'">PRAGMA</button>
+              <span class="muted" style="font-size:12px">Ctrl/Cmd+Enter to run</span>
+            </div>
+            <textarea class="mono" rows="6" spellcheck="false" style="width:100%;line-height:1.5" x-model="sqlText" @keydown.ctrl.enter.prevent="runSql()" @keydown.meta.enter.prevent="runSql()"></textarea>
+            <div class="btn-row" style="margin-top:.55rem"><button class="btn primary sm" @click="runSql()">Run SQL</button></div>
+            <div style="margin-top:.9rem" x-show="sqlResult.ran">
+              <div style="color:var(--err)" x-show="sqlResult.error" x-text="sqlResult.error"></div>
+              <template x-if="!sqlResult.error && sqlResult.columns.length">
+                <div>
+                  <div class="muted" style="font-size:12px;margin-bottom:.4rem" x-text="`${sqlResult.rows.length} row(s) · ${sqlResult.ms} ms${sqlResult.truncated ? ' (first 500 shown)' : ''}`"></div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><template x-for="col in sqlResult.columns" :key="col"><th x-text="col"></th></template></tr></thead>
+                      <tbody>
+                        <template x-for="(r, ri) in sqlResult.rows" :key="ri">
+                          <tr>
+                            <template x-for="(v, ci) in r" :key="ci">
+                              <td class="mono">
+                                <span x-show="v === null" class="muted" style="font-style:italic">NULL</span>
+                                <span x-show="v !== null" x-text="v"></span>
+                              </td>
+                            </template>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </template>
+              <span class="pill ok" x-show="!sqlResult.error && !sqlResult.columns.length" x-text="`Done in ${sqlResult.ms} ms · rows affected: ${sqlResult.changes}`"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Row insert/edit modal -->
+  <div class="modal-overlay" x-show="rowModal.open" x-cloak @click.self="rowModal.open = false" @keydown.escape.window="rowModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="(rowModal.mode === 'edit' ? 'Edit Row — ' : 'Insert Row — ') + table"></h3>
+        <button class="btn sm" @click="rowModal.open = false">Close</button>
+      </div>
+      <form @submit.prevent="submitRow()" style="display:grid;gap:.75rem">
+        <template x-for="f in rowModal.fields" :key="f.name">
+          <div style="display:grid;gap:.25rem">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <label style="margin:0" class="mono">
+                <span x-text="f.name"></span>
+                <span class="muted" x-text="`(${f.type || 'ANY'}${f.pk ? ' · PK' : ''})`"></span>
+              </label>
+              <span class="pill muted" x-show="f.isBlob">BLOB kept</span>
+              <label style="display:flex;align-items:center;gap:.3rem;margin:0;font-weight:400" x-show="!f.isBlob">
+                <input type="checkbox" style="width:auto" x-model="f.isNull" /> NULL
+              </label>
+            </div>
+            <input class="mono" x-model="f.value" :disabled="f.isNull || f.isBlob" :placeholder="f.autoHint" />
+          </div>
+        </template>
+        <div class="btn-row" style="margin-top:.35rem">
+          <button class="btn primary" type="submit" x-text="rowModal.mode === 'edit' ? 'Save Row' : 'Insert Row'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- New table builder modal -->
+  <div class="modal-overlay" x-show="tableModal.open" x-cloak @click.self="tableModal.open = false" @keydown.escape.window="tableModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="'New Table — ' + activeDb + '.db'"></h3>
+        <button class="btn sm" @click="tableModal.open = false">Close</button>
+      </div>
+      <form @submit.prevent="submitNewTable()" style="display:grid;gap:.8rem">
+        <div><label>Table Name</label><input class="mono" x-model="tableModal.name" placeholder="users" required /></div>
+        <div class="stat-label">Columns</div>
+        <div style="display:grid;gap:.45rem">
+          <template x-for="(col, idx) in tableModal.columns" :key="idx">
+            <div style="display:grid;grid-template-columns:1.2fr .9fr auto auto auto auto;gap:.4rem;align-items:center">
+              <input class="mono" placeholder="column" x-model="col.name" required />
+              <select x-model="col.type">
+                <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option><option>NUMERIC</option>
+              </select>
+              <label style="display:flex;align-items:center;gap:.2rem;margin:0;font-size:11px"><input type="checkbox" style="width:auto" x-model="col.pk" />PK</label>
+              <label style="display:flex;align-items:center;gap:.2rem;margin:0;font-size:11px"><input type="checkbox" style="width:auto" x-model="col.autoincrement" />AI</label>
+              <label style="display:flex;align-items:center;gap:.2rem;margin:0;font-size:11px"><input type="checkbox" style="width:auto" x-model="col.notnull" />NN</label>
+              <button type="button" class="btn sm danger" @click="tableModal.columns.splice(idx, 1)">×</button>
+            </div>
+          </template>
+        </div>
+        <div><button type="button" class="btn sm" @click="tableModal.columns.push({ name: '', type: 'TEXT', pk: false, autoincrement: false, notnull: false })">+ Add Column</button></div>
+        <div class="btn-row"><button class="btn primary" type="submit">Create Table</button></div>
+      </form>
+    </div>
+  </div>
+</section>

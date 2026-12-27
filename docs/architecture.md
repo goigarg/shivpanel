@@ -59,8 +59,12 @@ When running in Docker (`init_system: "docker"`), `docker/entrypoint.sh` acts as
 
 | Path | Permissions | Description |
 | --- | --- | --- |
-| `/opt/shivpanel/app.py` | `0755` | ShivPanel backend & API |
-| `/opt/shivpanel/index.html` | `0644` | Single-file web UI |
+| `/opt/shivpanel/app.py` | `0755` | Entrypoint server, static asset handler, and route dispatcher |
+| `/opt/shivpanel/core/` | `0644` | Backend modules (`config`, `system`, `mail`, `webmail`, `websites`, `file_manager`, `databases`, `cron`) |
+| `/opt/shivpanel/routes/` | `0644` | REST API route handlers (`auth`, `mail`, `webmail`, `websites`, `file_manager`, `databases`, `cron`) |
+| `/opt/shivpanel/index.html` | `0644` | Web UI shell (includes `views/*.html` server-side) |
+| `/opt/shivpanel/views/` | `0644` | Declarative Alpine.js HTML templates per tab |
+| `/opt/shivpanel/static/` | `0644` | CSS, Alpine.js view components, and vendored `vendor/alpine.min.js` |
 | `/opt/shivpanel/config.json` | `0640` | Generated runtime config |
 | `/opt/shivpanel/data/panel.db` | `0600` | Auth hashes, session secret, API key hash, sites table |
 | `/opt/shivpanel/install-summary.txt` | `0600` | Initial credentials & DNS checklist |

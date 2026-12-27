@@ -1,0 +1,136 @@
+<section x-show="$store.app.tab === 'webmail'" x-cloak x-data="webmailView()" @sp:tab.window="if ($event.detail.tab === 'webmail') open($store.app.targetWebmailAddress)">
+  <div class="page-head">
+    <div class="btn-row">
+      <button class="btn sm" @click="$store.app.go('mail')">← Mail</button>
+      <h2 style="margin:0">Webmail<span x-show="address"> — <span class="mono" x-text="address"></span></span></h2>
+    </div>
+    <div class="btn-row">
+      <button class="btn sm" @click="loadFoldersAndList(true)">Refresh</button>
+    </div>
+  </div>
+
+  <div class="card" style="color:var(--err)" x-show="error" x-text="error"></div>
+  <div class="card muted" x-show="!loading && !error && !accounts.length">
+    No email addresses configured yet. Add one in the <strong>Mail</strong> tab.
+  </div>
+
+  <div class="wm-layout" x-show="accounts.length">
+    <!-- Folders pane -->
+    <div class="wm-pane" style="padding:.8rem;gap:.65rem">
+      <div>
+        <label style="margin-bottom:.25rem">Mailbox</label>
+        <select x-model="address" @change="folder = 'Inbox'; offset = 0; loadFoldersAndList(false)">
+          <template x-for="a in accounts" :key="a.address"><option :value="a.address" x-text="a.address"></option></template>
+        </select>
+      </div>
+      <button class="btn primary" style="width:100%" @click="openCompose('new')">+ Compose</button>
+      <div style="display:grid;gap:.15rem">
+        <template x-for="f in folders" :key="f.name">
+          <button class="db-tbl-btn" :class="{ active: f.name === folder }" @click="switchFolder(f.name)">
+            <span x-text="f.name"></span>
+            <span class="pill accent" style="padding:0 .45rem;font-size:11px" x-show="f.unread" x-text="f.unread"></span>
+            <span class="muted" style="font-size:11px" x-show="!f.unread" x-text="f.total"></span>
+          </button>
+        </template>
+      </div>
+    </div>
+
+    <!-- Message list pane -->
+    <div class="wm-pane">
+      <div style="padding:.6rem;border-bottom:1px solid var(--border);display:flex;gap:.4rem">
+        <input placeholder="Search…" style="padding:.35rem .55rem;font-size:13px" x-model="search" @keydown.enter="offset = 0; loadFoldersAndList(false)" />
+        <button class="btn sm" @click="search = ''; offset = 0; loadFoldersAndList(false)" title="Clear">×</button>
+      </div>
+      <div class="wm-list">
+        <template x-for="m in messages" :key="m.uid">
+          <div class="wm-msg" :class="{ unread: !m.seen, active: m.uid === uid }" @click="openMsg(m.uid)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:.4rem">
+              <div class="wm-from" x-text="(m.flagged ? '⭐ ' : '') + (m.from || m.to || 'Unknown')"></div>
+              <div class="wm-date" x-text="fmtDate(m.date)"></div>
+            </div>
+            <div class="wm-subj" x-text="(m.has_attachment ? '📎 ' : '') + m.subject"></div>
+          </div>
+        </template>
+        <div class="muted" style="padding:1.25rem;text-align:center;font-size:13px" x-show="!messages.length" x-text="'No messages in ' + folder"></div>
+      </div>
+      <div style="padding:.45rem .65rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:11.5px" class="muted">
+        <span x-text="total + ' total'"></span>
+        <div class="btn-row">
+          <button class="btn sm" :disabled="offset <= 0" @click="offset = Math.max(0, offset - 30); loadFoldersAndList(false)">‹</button>
+          <button class="btn sm" :disabled="offset + 30 >= total" @click="offset += 30; loadFoldersAndList(false)">›</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reader pane -->
+    <div class="wm-pane">
+      <div class="muted" style="padding:2rem;text-align:center" x-show="!msg">
+        Select a message to read, or click <strong>Compose</strong> to write a new email.
+      </div>
+      <template x-if="msg">
+        <div style="display:flex;flex-direction:column;height:100%">
+          <div style="padding:1rem;border-bottom:1px solid var(--border)">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap">
+              <h3 style="margin:0;font-size:1.15rem" x-text="msg.subject"></h3>
+              <div class="btn-row">
+                <button class="btn sm primary" @click="openCompose('reply')">Reply</button>
+                <button class="btn sm" @click="openCompose('forward')">Forward</button>
+                <button class="btn sm" @click="toggleFlag(msg.uid, '\\Flagged', !msg.flags.includes('\\Flagged'))" x-text="msg.flags.includes('\\Flagged') ? 'Unstar' : 'Star'"></button>
+                <button class="btn sm" @click="toggleFlag(msg.uid, '\\Seen', false)">Unread</button>
+                <button class="btn sm" x-show="folder !== 'Archive'" @click="moveMsg(msg.uid, 'Archive')">Archive</button>
+                <button class="btn sm" x-show="folder !== 'Junk'" @click="moveMsg(msg.uid, 'Junk')">Junk</button>
+                <button class="btn sm danger" @click="deleteMsg(msg.uid)" x-text="folder === 'Trash' ? 'Delete Forever' : 'Trash'"></button>
+              </div>
+            </div>
+            <div class="muted" style="font-size:12.5px;margin-top:.55rem;line-height:1.5">
+              <div><strong>From:</strong> <span x-text="msg.from"></span></div>
+              <div><strong>To:</strong> <span x-text="msg.to"></span><span x-show="msg.cc"> · <strong>Cc:</strong> <span x-text="msg.cc"></span></span></div>
+              <div><strong>Date:</strong> <span x-text="msg.date"></span></div>
+            </div>
+            <div class="btn-row" style="margin:.65rem 0" x-show="msg.attachments?.length">
+              <template x-for="a in (msg.attachments || [])" :key="a.index">
+                <a class="pill" :href="attachmentUrl(a.index)" x-text="`📎 ${a.filename} (${fmtBytes(a.size)})`"></a>
+              </template>
+            </div>
+            <div class="btn-row" style="margin-top:.55rem" x-show="msg.html_body && msg.html_body.trim()">
+              <button class="btn sm" :class="{ primary: mode === 'html' }" @click="mode = 'html'">HTML</button>
+              <button class="btn sm" :class="{ primary: mode === 'text' }" @click="mode = 'text'">Text</button>
+            </div>
+          </div>
+          <div style="padding:1rem;flex:1;display:flex;flex-direction:column;overflow:auto">
+            <iframe class="wm-frame" sandbox="" x-show="msg.html_body && msg.html_body.trim() && mode === 'html'" :srcdoc="msg.html_body"></iframe>
+            <pre class="box" style="max-height:none;flex:1;margin:0;white-space:pre-wrap;font-family:inherit;font-size:13.5px;line-height:1.6"
+                 x-show="!msg.html_body || !msg.html_body.trim() || mode === 'text'"
+                 x-text="msg.text_body || '(empty message body)'"></pre>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- Compose modal -->
+  <div class="modal-overlay" x-show="compose.open" x-cloak @click.self="compose.open = false" @keydown.escape.window="compose.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="'Compose — ' + address"></h3>
+        <button class="btn sm" @click="compose.open = false">Close</button>
+      </div>
+      <form @submit.prevent="send()" style="display:grid;gap:.75rem">
+        <div class="form-grid" style="grid-template-columns:1fr 1fr">
+          <div><label>To</label><input x-model="compose.to" placeholder="recipient@example.com" required /></div>
+          <div><label>Cc (optional)</label><input x-model="compose.cc" placeholder="cc@example.com" /></div>
+        </div>
+        <div><label>Subject</label><input x-model="compose.subject" placeholder="Subject" required /></div>
+        <div><label>Message</label><textarea rows="10" style="width:100%" x-model="compose.body"></textarea></div>
+        <div>
+          <label>Mailbox Password <span class="muted">(kept in tab memory only — required to send, not saved to disk)</span></label>
+          <input type="password" x-model="compose.password" :placeholder="'Password for ' + address" />
+        </div>
+        <div class="btn-row" style="justify-content:space-between">
+          <button type="button" class="btn" @click="saveDraft()">Save Draft</button>
+          <button type="submit" class="btn primary">Send Email</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>

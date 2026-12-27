@@ -1,0 +1,145 @@
+<section x-show="$store.app.tab === 'sites'" x-cloak x-data="websitesView()" @sp:tab.window="if ($event.detail.tab === 'sites') load()">
+  <div class="page-head">
+    <h2>Websites (Nginx + PHP-FPM)</h2>
+    <button class="btn sm" @click="load()">Refresh</button>
+  </div>
+
+  <div class="card">
+    <form class="form-grid" @submit.prevent="addSite()">
+      <div><label>Domain</label><input x-model="form.domain" placeholder="app.example.com" required /></div>
+      <div>
+        <label>Type</label>
+        <select x-model="form.type">
+          <option value="php" x-text="'PHP ' + $store.app.cfg.php_version + ' (FPM)'"></option>
+          <option value="static">Static HTML</option>
+          <option value="proxy">Reverse Proxy</option>
+        </select>
+      </div>
+      <div x-show="form.type === 'proxy'"><label>Upstream URL</label><input x-model="form.proxy_url" placeholder="http://127.0.0.1:3000" /></div>
+      <div><button class="btn primary" type="submit">Add Website</button></div>
+    </form>
+    <p class="muted" style="margin:.7rem 0 0;font-size:12px">
+      Point the domain's DNS <code>A</code> record to <code x-text="$store.app.cfg.server_ip"></code> (DNS-only in Cloudflare).
+      Mox handles HTTPS automatically and forwards to Nginx on <code x-text="'127.0.0.1:' + $store.app.cfg.nginx_port"></code>.
+    </p>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Domain</th><th>Type</th><th>Root / Target</th><th>SSL</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          <template x-for="s in sites" :key="s.domain">
+            <tr>
+              <td class="mono"><a :href="'https://' + s.domain + '/'" target="_blank"><strong x-text="s.domain"></strong> ↗</a></td>
+              <td><span class="pill accent" x-text="s.type"></span></td>
+              <td class="mono muted" x-text="s.type === 'proxy' ? s.proxy_url : s.root"></td>
+              <td>
+                <button class="pill" :class="sslClass(s.ssl)" style="cursor:pointer" @click="openSsl(s.domain)" title="Manage Let's Encrypt SSL" x-text="'🔒 ' + sslLabel(s.ssl)"></button>
+              </td>
+              <td><span class="pill" :class="s.enabled ? 'ok' : 'bad'" x-text="s.enabled ? 'active' : 'paused'"></span></td>
+              <td class="btn-row">
+                <button class="btn sm" @click="openDns(s.domain)">DNS</button>
+                <button class="btn sm" @click="openSsl(s.domain)">SSL</button>
+                <button class="btn sm" x-show="s.type !== 'proxy'" @click="$store.app.openFiles(s.domain, 'public')">Files</button>
+                <button class="btn sm" @click="toggle(s)" x-text="s.enabled ? 'Disable' : 'Enable'"></button>
+                <button class="btn sm danger" @click="remove(s.domain)">Delete</button>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!loading && !sites.length"><td colspan="6" class="muted">No websites yet. Add one above.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- DNS Setup modal -->
+  <div class="modal-overlay" x-show="dnsModal.open" x-cloak @click.self="dnsModal.open = false" @keydown.escape.window="dnsModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="'DNS Setup — ' + dnsModal.domain"></h3>
+        <button class="btn sm" @click="dnsModal.open = false">Close</button>
+      </div>
+      <div class="muted" x-show="dnsModal.loading">Checking live DNS…</div>
+      <div style="color:var(--err)" x-show="dnsModal.error" x-text="dnsModal.error"></div>
+      <div x-show="!dnsModal.loading && !dnsModal.error">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.75rem">
+          <span class="pill" :class="dnsModal.pointsHere ? 'ok' : 'bad'" x-text="dnsModal.pointsHere ? '✓ DNS points to this server' : ('✗ Not pointing to ' + (dnsModal.expected || 'this server'))"></span>
+          <div class="btn-row">
+            <button class="btn sm" @click="dnsModal.open = false; openSsl(dnsModal.domain)">Manage SSL</button>
+            <button class="btn sm primary" @click="openDns(dnsModal.domain)">Re-check DNS</button>
+          </div>
+        </div>
+        <p class="muted" style="font-size:12px;margin:.2rem 0 .75rem">Add the record below at your DNS provider (Cloudflare: set <strong>DNS only / grey cloud</strong> so Mox issues Let's Encrypt HTTPS automatically).</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:78px">Type</th><th style="width:160px">Host / Name</th><th>Value</th></tr></thead>
+            <tbody>
+              <template x-for="r in dnsModal.rows" :key="r.type + r.host">
+                <tr>
+                  <td><span class="pill mono" :class="r.opt ? '' : 'accent'" x-text="r.type"></span></td>
+                  <td class="mono" style="white-space:nowrap">
+                    <strong x-text="r.host"></strong>
+                    <button class="btn sm" style="padding:.08rem .38rem;font-size:11px;margin-left:.3rem" @click="copyText(r.host, $event.target)">Copy</button>
+                  </td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:.4rem">
+                      <span class="mono" style="flex:1" x-text="r.value"></span>
+                      <button class="btn sm" style="padding:.08rem .45rem;font-size:11px" @click="copyText(r.value, $event.target)">Copy</button>
+                    </div>
+                    <div class="muted" style="font-size:11px;margin-top:2px" x-text="r.purpose"></div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div class="card" style="padding:.7rem .9rem;margin-top:.85rem;background:var(--surface-2)">
+          <div class="stat-label" style="margin-bottom:.25rem">Currently Resolved IPs</div>
+          <div class="mono" style="font-size:12.5px" x-text="dnsModal.resolvedText"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SSL modal -->
+  <div class="modal-overlay" x-show="sslModal.open" x-cloak @click.self="sslModal.open = false" @keydown.escape.window="sslModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="'Let\'s Encrypt SSL — ' + sslModal.domain"></h3>
+        <button class="btn sm" @click="sslModal.open = false">Close</button>
+      </div>
+      <div class="muted" x-show="sslModal.loading" x-text="sslModal.trigger ? 'Contacting Mox ACME / checking TLS…' : 'Checking certificate & DNS…'"></div>
+      <div style="color:var(--err)" x-show="sslModal.error" x-text="sslModal.error"></div>
+      <template x-if="!sslModal.loading && !sslModal.error && sslModal.data">
+        <div>
+          <div class="btn-row" style="margin-bottom:.9rem">
+            <span class="pill" :class="sslClass(sslModal.data.ssl)" x-text="'Certificate: ' + (sslModal.data.ssl?.status || 'pending') + (sslModal.data.ssl?.days_left != null ? ' (' + sslModal.data.ssl.days_left + 'd left)' : '')"></span>
+            <span class="pill" :class="sslModal.data.dns?.points_here ? 'ok' : 'bad'" x-text="sslModal.data.dns?.points_here ? 'DNS points here' : 'DNS not pointing to ' + (sslModal.data.dns?.expected_ip || 'this server')"></span>
+            <span class="pill" :class="(sslModal.data.acme?.enabled && sslModal.data.acme?.webserver_https) ? 'ok' : 'bad'" x-text="'Mox ACME: ' + ((sslModal.data.acme?.enabled && sslModal.data.acme?.webserver_https) ? 'enabled' : 'disabled')"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <tbody>
+                <tr><th style="width:160px">Issuer</th><td class="mono" x-text="sslModal.data.ssl?.issuer || '—'"></td></tr>
+                <tr><th>Valid Until</th><td class="mono" x-text="sslModal.data.ssl?.not_after || 'Not issued yet'"></td></tr>
+                <tr><th>SANs</th><td class="mono" x-text="(sslModal.data.ssl?.sans || []).join(', ') || '—'"></td></tr>
+                <tr><th>Source</th><td class="mono muted" x-text="sslModal.data.ssl?.source || 'none'"></td></tr>
+                <tr><th>Resolved IPs</th><td class="mono" x-text="(sslModal.data.dns?.ips || []).join(', ') || sslModal.data.dns?.error || 'none'"></td></tr>
+                <tr><th>ACME Provider</th><td class="mono muted" x-text="(sslModal.data.acme?.provider || '—') + ' · ' + (sslModal.data.acme?.contact_email || '—')"></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <pre class="box" style="margin-top:.75rem;color:var(--err)" x-show="sslModal.data.ssl?.error" x-text="sslModal.data.ssl?.error"></pre>
+          <p class="muted" style="font-size:12px;margin:.85rem 0">
+            Mox automatically issues and renews Let's Encrypt certificates over ports <code>80</code>/<code>443</code> once the domain's DNS <code>A</code> record points to <code x-text="sslModal.data.dns?.expected_ip"></code> (DNS-only in Cloudflare).
+          </p>
+          <div class="btn-row">
+            <button class="btn primary" @click="openSsl(sslModal.domain, true)">Check / Issue Certificate</button>
+            <a class="btn" :href="'https://' + sslModal.domain + '/'" target="_blank">Open HTTPS ↗</a>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+</section>

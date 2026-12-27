@@ -1,0 +1,46 @@
+<section x-show="$store.app.tab === 'api'" x-cloak x-data="settingsView()" @sp:tab.window="if ($event.detail.tab === 'api') load()">
+  <div class="page-head"><h2>API &amp; Settings</h2></div>
+
+  <div class="card">
+    <div class="stat-label" style="margin-bottom:.5rem">REST API Bearer Key</div>
+    <p class="muted" style="margin-top:0">Current key prefix: <code class="mono" x-text="prefix + '…'"></code></p>
+    <button class="btn primary sm" @click="rotateKey()">Rotate &amp; Reveal New Key</button>
+    <template x-if="newKey">
+      <div style="margin-top:.75rem">
+        <div class="pill ok">New key (save now — shown once):</div>
+        <pre class="box" x-text="newKey"></pre>
+      </div>
+    </template>
+    <pre class="box" x-text="`# List mail domains & accounts
+curl -H &quot;Authorization: Bearer YOUR_KEY&quot; ${apiBase}/mail
+
+# Add mail account
+curl -X POST -H &quot;Authorization: Bearer YOUR_KEY&quot; -H &quot;Content-Type: application/json&quot; \\
+  -d '{&quot;account&quot;:&quot;hello&quot;,&quot;email&quot;:&quot;hello@example.com&quot;,&quot;password&quot;:&quot;StrongPassword123!&quot;}' \\
+  ${apiBase}/mail/accounts
+
+# Add catch-all address
+curl -X POST -H &quot;Authorization: Bearer YOUR_KEY&quot; -H &quot;Content-Type: application/json&quot; \\
+  -d '{&quot;address&quot;:&quot;@example.com&quot;,&quot;account&quot;:&quot;all&quot;}' \\
+  ${apiBase}/mail/addresses
+
+# Add PHP / static / proxy website
+curl -X POST -H &quot;Authorization: Bearer YOUR_KEY&quot; -H &quot;Content-Type: application/json&quot; \\
+  -d '{&quot;domain&quot;:&quot;site.example.com&quot;,&quot;type&quot;:&quot;php&quot;}' \\
+  ${apiBase}/sites
+
+# Create SQLite database
+curl -X POST -H &quot;Authorization: Bearer YOUR_KEY&quot; -H &quot;Content-Type: application/json&quot; \\
+  -d '{&quot;name&quot;:&quot;myapp&quot;}' \\
+  ${apiBase}/dbs`"></pre>
+  </div>
+
+  <div class="card">
+    <div class="stat-label" style="margin-bottom:.7rem">Change Panel Password</div>
+    <form class="form-grid" @submit.prevent="changePw()">
+      <div><label>Current Password</label><input type="password" x-model="curPw" required /></div>
+      <div><label>New Password</label><input type="password" x-model="newPw" minlength="10" placeholder="min 10 characters" required /></div>
+      <div><button class="btn primary" type="submit">Update Password</button></div>
+    </form>
+  </div>
+</section>

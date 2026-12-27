@@ -704,9 +704,17 @@ svc_restart "${MOX_SERVICE}"
 # ---------- Install ShivPanel ----------
 log "Installing ${PANEL_NAME} to ${PANEL_DIR}..."
 mkdir -p "${PANEL_DIR}/data"
+rm -rf "${PANEL_DIR}/core" "${PANEL_DIR}/routes" "${PANEL_DIR}/views" "${PANEL_DIR}/static"
 cp "${SCRIPT_DIR}/panel/app.py" "${PANEL_DIR}/app.py"
 cp "${SCRIPT_DIR}/panel/index.html" "${PANEL_DIR}/index.html"
+cp -r "${SCRIPT_DIR}/panel/core" "${PANEL_DIR}/core"
+cp -r "${SCRIPT_DIR}/panel/routes" "${PANEL_DIR}/routes"
+cp -r "${SCRIPT_DIR}/panel/views" "${PANEL_DIR}/views"
+cp -r "${SCRIPT_DIR}/panel/static" "${PANEL_DIR}/static"
+find "${PANEL_DIR}" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 chmod 755 "${PANEL_DIR}/app.py"
+find "${PANEL_DIR}/core" "${PANEL_DIR}/routes" "${PANEL_DIR}/views" "${PANEL_DIR}/static" -type d -exec chmod 755 {} +
+find "${PANEL_DIR}/core" "${PANEL_DIR}/routes" "${PANEL_DIR}/views" "${PANEL_DIR}/static" -type f -exec chmod 644 {} +
 chmod 644 "${PANEL_DIR}/index.html"
 
 "${PYTHON_BIN}" - "${PANEL_DIR}/config.json" \

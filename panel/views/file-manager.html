@@ -1,0 +1,213 @@
+<section x-show="$store.app.tab === 'files'" x-cloak x-data="fileManagerView()" @sp:tab.window="if ($event.detail.tab === 'files') open($store.app.targetFilesDomain, $store.app.targetFilesDir)">
+  <div class="page-head">
+    <div class="btn-row">
+      <button class="btn sm" @click="$store.app.go('sites')">← Websites</button>
+      <h2 style="margin:0">Files — <span class="mono" x-text="domain"></span></h2>
+    </div>
+    <div class="btn-row">
+      <a class="btn sm" :href="'https://' + domain + '/'" target="_blank">Open Site ↗</a>
+      <button class="btn sm" @click="open(domain, dir)">Refresh</button>
+    </div>
+  </div>
+
+  <div class="card" style="color:var(--err)" x-show="error" x-text="error"></div>
+
+  <div class="card fm-drop" :class="{ over: dragOver }"
+       @dragover.prevent="dragOver = true"
+       @dragleave="dragOver = false"
+       @drop.prevent="dragOver = false; if ($event.dataTransfer.files?.length) uploadFiles($event.dataTransfer.files)">
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap;margin-bottom:.85rem">
+      <div class="fm-crumbs">
+        <button x-show="parentDir" @click="open(domain, parentDir)" title="Parent folder">↑</button>
+        <button @click="open(domain, '')">root</button>
+        <template x-for="(seg, i) in breadcrumbs" :key="seg.path">
+          <span>
+            <span class="muted">/</span>
+            <button :class="{ cur: i === breadcrumbs.length - 1 }" :disabled="i === breadcrumbs.length - 1" @click="open(domain, seg.path)" x-text="seg.name"></button>
+          </span>
+        </template>
+      </div>
+      <div class="btn-row">
+        <input placeholder="Filter files…" style="width:170px;padding:.35rem .6rem" x-model="filter" />
+        <button class="btn sm primary" @click="newFileModal = { open: true, name: '' }">+ New File</button>
+        <button class="btn sm" @click="newFolderModal = { open: true, name: '' }">+ Folder</button>
+        <label class="btn sm" style="margin:0;cursor:pointer" title="Upload one or more files or .zip archives">
+          Upload Files
+          <input type="file" multiple style="display:none" @change="uploadFiles($event.target.files); $event.target.value = ''" />
+        </label>
+        <label class="btn sm" style="margin:0;cursor:pointer" title="Upload a .zip archive and extract it">
+          Upload &amp; Unzip
+          <input type="file" accept=".zip,application/zip" style="display:none" @change="openUploadZip($event.target.files[0]); $event.target.value = ''" />
+        </label>
+      </div>
+    </div>
+
+    <div class="fm-prog" x-show="progress.show" x-cloak>
+      <div style="display:flex;justify-content:space-between;gap:.5rem">
+        <span class="mono" x-text="progress.label"></span>
+        <span class="mono muted" x-text="progress.pctText"></span>
+      </div>
+      <div class="fm-prog-bar"><div :style="'width:' + progress.pct + '%'"></div></div>
+    </div>
+
+    <div class="fm-bulk" x-show="selected.length > 0" x-cloak>
+      <strong x-text="selected.length + ' selected'"></strong>
+      <button class="btn sm" @click="zipSelected()">Zip Selected</button>
+      <button class="btn sm danger" @click="deleteSelected()">Delete Selected</button>
+      <button class="btn sm" @click="selected = []">Clear</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:32px"><input type="checkbox" class="fm-check" :checked="allSelected" @change="toggleAll($event.target.checked)" /></th>
+            <th>Name</th><th>Size</th><th>Perms</th><th>Modified</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="en in filteredEntries" :key="en.path">
+            <tr>
+              <td style="width:32px"><input type="checkbox" class="fm-check" :checked="selected.includes(en.path)" @change="toggleOne(en.path, $event.target.checked)" /></td>
+              <td class="mono">
+                <template x-if="en.is_dir">
+                  <a href="#" @click.prevent="open(domain, en.path)"><span x-text="icon(en) + ' '"></span><strong x-text="en.name"></strong></a>
+                </template>
+                <template x-if="!en.is_dir && en.is_text">
+                  <a href="#" @click.prevent="openEditor(en.path, false)" x-text="icon(en) + ' ' + en.name"></a>
+                </template>
+                <template x-if="!en.is_dir && !en.is_text && en.is_image">
+                  <a href="#" @click.prevent="openPreview(en.path, en.name)" x-text="icon(en) + ' ' + en.name"></a>
+                </template>
+                <template x-if="!en.is_dir && !en.is_text && !en.is_image">
+                  <span x-text="icon(en) + ' ' + en.name"></span>
+                </template>
+              </td>
+              <td class="muted" x-text="en.is_dir ? '—' : fmtBytes(en.size)"></td>
+              <td><button class="btn sm mono" style="padding:.12rem .45rem;font-size:11px" @click="chmod(en)" title="Change permissions" x-text="en.mode"></button></td>
+              <td class="muted mono" style="font-size:12px;white-space:nowrap" x-text="fmtTime(en.modified)"></td>
+              <td class="btn-row">
+                <button class="btn sm" x-show="en.is_text" @click="openEditor(en.path, false)">Edit</button>
+                <button class="btn sm" x-show="en.is_image" @click="openPreview(en.path, en.name)">View</button>
+                <button class="btn sm primary" x-show="en.is_zip" @click="openUnzip(en)" title="Extract zip archive">Unzip</button>
+                <button class="btn sm" @click="rename(en)">Rename</button>
+                <button class="btn sm" @click="copy(en)">Copy</button>
+                <a class="btn sm" x-show="!en.is_dir" :href="'/panel/api/sites/' + encodeURIComponent(domain) + '/download?path=' + encodeURIComponent(en.path)">Download</a>
+                <button class="btn sm danger" @click="remove(en.path)">Delete</button>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!loading && !filteredEntries.length">
+            <td colspan="6" class="muted" style="text-align:center;padding:1.5rem">Empty directory — drag files here to upload or click + New File</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="margin:.7rem 0 0;font-size:11.5px">Drag &amp; drop files or .zip archives anywhere in this card to upload (max 50 MB per file, streamed with low RAM). ZIP extraction enforces a 150 MB uncompressed safety limit.</p>
+  </div>
+
+  <!-- New file modal -->
+  <div class="modal-overlay" x-show="newFileModal.open" x-cloak @click.self="newFileModal.open = false" @keydown.escape.window="newFileModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3>New File</h3><button class="btn sm" @click="newFileModal.open = false">Close</button></div>
+      <form @submit.prevent="createNewFile()" style="display:grid;gap:.8rem">
+        <div><label>Filename (inside <span class="mono" x-text="dir || '/'"></span>)</label><input class="mono" x-model="newFileModal.name" placeholder="info.php" required /></div>
+        <div class="btn-row"><button class="btn primary" type="submit">Create &amp; Edit</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- New folder modal -->
+  <div class="modal-overlay" x-show="newFolderModal.open" x-cloak @click.self="newFolderModal.open = false" @keydown.escape.window="newFolderModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3>New Folder</h3><button class="btn sm" @click="newFolderModal.open = false">Close</button></div>
+      <form @submit.prevent="createNewFolder()" style="display:grid;gap:.8rem">
+        <div><label>Folder Name (inside <span class="mono" x-text="dir || '/'"></span>)</label><input class="mono" x-model="newFolderModal.name" placeholder="assets" required /></div>
+        <div class="btn-row"><button class="btn primary" type="submit">Create Folder</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Code editor modal -->
+  <div class="modal-overlay" x-show="editor.open" x-cloak @click.self="editor.open = false" @keydown.escape.window="editor.open = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3 x-text="'Edit — ' + editor.path"></h3><button class="btn sm" @click="editor.open = false">Close</button></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem;font-size:12px" class="muted">
+        <span>Tab inserts 2 spaces · Ctrl/Cmd+S saves</span>
+        <span class="mono" x-text="editorStats"></span>
+      </div>
+      <textarea class="mono" rows="22" spellcheck="false" style="width:100%;line-height:1.5;tab-size:2"
+                x-model="editor.content"
+                @keydown.tab.prevent="insertTab($event)"
+                @keydown.ctrl.s.prevent="saveEditor(false)"
+                @keydown.meta.s.prevent="saveEditor(false)"></textarea>
+      <div class="btn-row" style="margin-top:.75rem;justify-content:space-between">
+        <button class="btn sm" @click="editor.open = false">Close</button>
+        <div class="btn-row">
+          <button class="btn" @click="saveEditor(false)">Save</button>
+          <button class="btn primary" @click="saveEditor(true)">Save &amp; Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image preview modal -->
+  <div class="modal-overlay" x-show="preview.open" x-cloak @click.self="preview.open = false" @keydown.escape.window="preview.open = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3 x-text="'Preview — ' + preview.name"></h3><button class="btn sm" @click="preview.open = false">Close</button></div>
+      <div style="text-align:center"><img :src="preview.url" :alt="preview.name" style="max-width:100%;max-height:68vh;border-radius:8px;border:1px solid var(--border)" /></div>
+    </div>
+  </div>
+
+  <!-- Unzip modal -->
+  <div class="modal-overlay" x-show="unzipModal.open" x-cloak @click.self="unzipModal.open = false" @keydown.escape.window="unzipModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3 x-text="'Unzip — ' + unzipModal.name"></h3><button class="btn sm" @click="unzipModal.open = false">Close</button></div>
+      <form @submit.prevent="submitUnzip()" style="display:grid;gap:.8rem">
+        <div>
+          <label>Extract Into (relative to site root)</label>
+          <input class="mono" x-model="unzipModal.dest" placeholder="public" />
+          <div class="btn-row" style="margin-top:.4rem">
+            <button type="button" class="btn sm" @click="unzipModal.dest = unzipModal.parent">Current folder</button>
+            <button type="button" class="btn sm" @click="unzipModal.dest = unzipModal.subDest" x-text="'New folder: ' + unzipModal.folderName + '/'"></button>
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:.45rem;font-weight:500;cursor:pointer;margin:0">
+          <input type="checkbox" style="width:auto" x-model="unzipModal.deleteAfter" />
+          Delete <span class="mono" x-text="unzipModal.name"></span> after extracting
+        </label>
+        <div class="btn-row">
+          <button class="btn primary" type="submit">Unzip Now</button>
+          <button class="btn" type="button" @click="unzipModal.open = false">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Upload & Unzip modal -->
+  <div class="modal-overlay" x-show="upZipModal.open" x-cloak @click.self="upZipModal.open = false" @keydown.escape.window="upZipModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head"><h3 x-text="'Upload & Unzip — ' + upZipModal.name"></h3><button class="btn sm" @click="upZipModal.open = false">Close</button></div>
+      <form @submit.prevent="submitUploadZip()" style="display:grid;gap:.8rem">
+        <div class="muted" style="font-size:12.5px">Size: <span class="mono" x-text="fmtBytes(upZipModal.size)"></span></div>
+        <div>
+          <label>Extract Into (relative to site root)</label>
+          <input class="mono" x-model="upZipModal.dest" placeholder="public" />
+          <div class="btn-row" style="margin-top:.4rem">
+            <button type="button" class="btn sm" @click="upZipModal.dest = dir">Current folder</button>
+            <button type="button" class="btn sm" @click="upZipModal.dest = upZipModal.subDest" x-text="'New folder: ' + upZipModal.folderName + '/'"></button>
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:.45rem;font-weight:500;cursor:pointer;margin:0">
+          <input type="checkbox" style="width:auto" x-model="upZipModal.deleteZip" />
+          Delete <span class="mono" x-text="upZipModal.name"></span> after extracting
+        </label>
+        <div class="btn-row">
+          <button class="btn primary" type="submit">Upload &amp; Unzip</button>
+          <button class="btn" type="button" @click="upZipModal.open = false">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>

@@ -53,14 +53,13 @@ RUN set -eux; \
     sed -i 's/^[[:space:]]*;*[[:space:]]*listen\.mode[[:space:]]*=.*/listen.mode = 0660/' "${POOL}"; \
     echo "${PHP_SHORT}" > /opt/shivpanel/.php_short
 
-COPY panel/app.py /opt/shivpanel/app.py
-COPY panel/index.html /opt/shivpanel/index.html
+COPY panel/ /opt/shivpanel/
 COPY themes/webadmin.css /opt/shivpanel/themes/webadmin.css
 COPY themes/webmail.css /opt/shivpanel/themes/webmail.css
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod 755 /opt/shivpanel/app.py /usr/local/bin/entrypoint.sh && \
-    chmod 644 /opt/shivpanel/index.html /opt/shivpanel/themes/*.css
+    find /opt/shivpanel -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.py' \) ! -name app.py -exec chmod 644 {} +
 
 EXPOSE 25 80 443 465 993
 

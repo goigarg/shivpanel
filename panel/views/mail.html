@@ -1,0 +1,320 @@
+<section x-show="$store.app.tab === 'mail'" x-cloak x-data="mailView()" @sp:tab.window="if ($event.detail.tab === 'mail') load()">
+  <div class="page-head">
+    <h2>Mail</h2>
+    <div class="btn-row">
+      <button class="btn sm" x-show="subTab === 'queue'" @click="queueAct('retry', '')">Retry All Now</button>
+      <button class="btn sm" @click="load()">Refresh</button>
+    </div>
+  </div>
+
+  <div class="db-tabs" style="margin-bottom:1rem">
+    <template x-for="[key, label] in subTabs" :key="key">
+      <button class="btn sm" :class="{ primary: subTab === key }" @click="subTab = key; load()" x-text="label"></button>
+    </template>
+  </div>
+
+  <!-- Domains & Accounts -->
+  <div x-show="subTab === 'overview'">
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:.7rem">Mail Domains</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Domain</th><th>Client Settings</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            <template x-for="dm in domains" :key="dm.name">
+              <tr>
+                <td class="mono"><strong x-text="dm.name"></strong></td>
+                <td class="mono muted" x-text="dm.client_settings_domain || '-'"></td>
+                <td><span class="pill" :class="dm.disabled ? 'bad' : 'ok'" x-text="dm.disabled ? 'disabled' : 'active'"></span></td>
+                <td class="btn-row">
+                  <button class="btn sm" @click="openDns(dm.name)">DNS</button>
+                  <button class="btn sm" @click="toggleDomain(dm)" x-text="dm.disabled ? 'Enable' : 'Disable'"></button>
+                  <button class="btn sm danger" x-show="dm.name !== primaryDomain" @click="removeDomain(dm.name)">Delete</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <form class="form-grid" style="margin-top:1rem" @submit.prevent="addDomain()">
+        <div><label>Add Mail Domain</label><input x-model="domainForm.domain" placeholder="example.com" required /></div>
+        <div>
+          <label>Postmaster Account</label>
+          <select x-model="domainForm.account">
+            <template x-for="a in accounts" :key="a.name"><option :value="a.name" x-text="a.name"></option></template>
+          </select>
+        </div>
+        <div><button class="btn primary" type="submit">Add Domain</button></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:.7rem">Mail Accounts &amp; Catch-Alls</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Account</th><th>Addresses / Catch-Alls</th><th>Actions</th></tr></thead>
+          <tbody>
+            <template x-for="a in accounts" :key="a.name">
+              <tr>
+                <td class="mono"><strong x-text="a.name"></strong></td>
+                <td>
+                  <template x-for="ad in a.addresses" :key="ad">
+                    <span class="pill" :class="ad.startsWith('@') ? 'accent' : ''" style="margin:2px">
+                      <span x-text="ad"></span>
+                      <button @click="removeAddr(ad)" style="border:0;background:none;padding:0 0 0 4px;cursor:pointer;color:var(--muted)" title="Remove">×</button>
+                    </span>
+                  </template>
+                  <span class="muted" x-show="!a.addresses.length">none</span>
+                </td>
+                <td class="btn-row">
+                  <button class="btn sm primary" x-show="primaryEmail(a)" @click="$store.app.openWebmail(primaryEmail(a))">Webmail</button>
+                  <button class="btn sm" @click="changePw(a.name)">Password</button>
+                  <button class="btn sm" x-show="a.name !== 'admin'" @click="toggleAccount(a.name, false)">Disable</button>
+                  <button class="btn sm" x-show="a.name !== 'admin'" @click="toggleAccount(a.name, true)">Enable</button>
+                  <button class="btn sm danger" x-show="a.name !== 'admin'" @click="removeAccount(a.name)">Delete</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <form class="form-grid" style="margin-top:1.1rem" @submit.prevent="addAccount()">
+        <div><label>New Account Name</label><input x-model="accForm.account" placeholder="info" required /></div>
+        <div><label>Primary Email</label><input x-model="accForm.email" placeholder="info@example.com" required /></div>
+        <div>
+          <label>Password</label>
+          <div style="display:flex;gap:.35rem">
+            <input x-model="accForm.password" placeholder="min 8 chars" required />
+            <button type="button" class="btn sm" @click="accForm.password = randPw()">Gen</button>
+          </div>
+        </div>
+        <div><button class="btn primary" type="submit">Create Account</button></div>
+      </form>
+      <form class="form-grid" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)" @submit.prevent="addAddr()">
+        <div><label>Add Address or Catch-All (@domain)</label><input x-model="addrForm.address" placeholder="alias@example.com or @example.com" required /></div>
+        <div>
+          <label>Target Account</label>
+          <select x-model="addrForm.account">
+            <template x-for="a in accounts" :key="a.name"><option :value="a.name" x-text="a.name"></option></template>
+          </select>
+        </div>
+        <div><button class="btn" type="submit">Add Address</button></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Aliases -->
+  <div class="card" x-show="subTab === 'aliases'">
+    <div class="stat-label" style="margin-bottom:.7rem">Aliases &amp; Mailing Lists</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Alias</th><th>Members</th><th>Actions</th></tr></thead>
+        <tbody>
+          <template x-for="al in aliases" :key="al.alias">
+            <tr>
+              <td class="mono"><strong x-text="al.alias"></strong></td>
+              <td>
+                <template x-for="m in al.addresses" :key="m">
+                  <span class="pill" style="margin:2px">
+                    <span x-text="m"></span>
+                    <button @click="removeAliasMember(al.alias, m)" style="border:0;background:none;padding:0 0 0 4px;cursor:pointer;color:var(--muted)" title="Remove member">×</button>
+                  </span>
+                </template>
+                <span class="muted" x-show="!al.addresses.length">none</span>
+              </td>
+              <td class="btn-row">
+                <button class="btn sm" @click="addAliasMember(al.alias)">+ Member</button>
+                <button class="btn sm danger" @click="removeAlias(al.alias)">Delete</button>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!aliases.length"><td colspan="3" class="muted">No aliases or lists yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <form class="form-grid" style="margin-top:1rem" @submit.prevent="createAlias()">
+      <div><label>Alias Email</label><input x-model="aliasForm.alias" placeholder="team@example.com" required /></div>
+      <div><label>Member Addresses (comma-separated)</label><input x-model="aliasForm.addresses" placeholder="alice@example.com, bob@example.com" required /></div>
+      <div><button class="btn primary" type="submit">Add Alias</button></div>
+    </form>
+  </div>
+
+  <!-- Queue -->
+  <div class="card" x-show="subTab === 'queue'">
+    <div class="stat-label" style="margin-bottom:.7rem" x-text="'Outbound Queue (' + queue.items.length + ')'"></div>
+    <div class="table-wrap" x-show="queue.items.length">
+      <table>
+        <thead><tr><th>ID</th><th>Details</th><th>Actions</th></tr></thead>
+        <tbody>
+          <template x-for="it in queue.items" :key="it.id">
+            <tr>
+              <td class="mono"><strong x-text="it.id"></strong></td>
+              <td class="mono" style="font-size:12px">
+                <div x-text="it.summary"></div>
+                <template x-for="(d, i) in it.details" :key="i"><div class="muted" x-text="d"></div></template>
+              </td>
+              <td class="btn-row">
+                <button class="btn sm primary" @click="queueAct('retry', it.id)">Retry</button>
+                <button class="btn sm" @click="queueAct(it.hold ? 'unhold' : 'hold', it.id)" x-text="it.hold ? 'Unhold' : 'Hold'"></button>
+                <button class="btn sm" @click="dumpQueue(it.id)">Dump</button>
+                <button class="btn sm danger" @click="queueAct('drop', it.id)">Drop</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="margin:0" x-show="!queue.items.length">Outbound queue is empty.</p>
+    <details style="margin-top:.85rem"><summary style="cursor:pointer;color:var(--muted);font-size:12px">Raw Output</summary><pre class="box" x-text="queue.raw"></pre></details>
+  </div>
+
+  <!-- Suppressions -->
+  <div class="card" x-show="subTab === 'suppressions'">
+    <div class="stat-label" style="margin-bottom:.7rem" x-text="'Suppressed Addresses (' + suppressions.length + ')'"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Account</th><th>Address</th><th>Reason</th><th>Actions</th></tr></thead>
+        <tbody>
+          <template x-for="it in suppressions" :key="it.account + ':' + it.address">
+            <tr>
+              <td class="mono" x-text="it.account"></td>
+              <td class="mono"><strong x-text="it.address"></strong></td>
+              <td class="muted" x-text="it.reason || it.manual"></td>
+              <td><button class="btn sm danger" @click="removeSuppression(it.account, it.address)">Remove</button></td>
+            </tr>
+          </template>
+          <tr x-show="!suppressions.length"><td colspan="4" class="muted">No suppressed addresses.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <form class="form-grid" style="margin-top:1rem" @submit.prevent="addSuppression()">
+      <div>
+        <label>Account</label>
+        <select x-model="supForm.account">
+          <template x-for="a in accounts" :key="a.name"><option :value="a.name" x-text="a.name"></option></template>
+        </select>
+      </div>
+      <div><label>Address</label><input x-model="supForm.address" placeholder="bounced@example.com" required /></div>
+      <div><label>Reason</label><input x-model="supForm.reason" placeholder="Hard bounce" /></div>
+      <div><button class="btn primary" type="submit">Suppress</button></div>
+    </form>
+  </div>
+
+  <!-- Server -->
+  <div class="card" x-show="subTab === 'server'">
+    <div class="stat-label" style="margin-bottom:.65rem">Mox Server Status</div>
+    <div class="btn-row" style="margin-bottom:.85rem">
+      <span class="pill" :class="server.config_ok ? 'ok' : 'bad'" x-text="'● Config: ' + (server.config_ok ? 'OK' : 'error')"></span>
+      <span class="pill mono" x-text="(server.version || '').replace(/\n/g, ' · ')"></span>
+    </div>
+    <div class="btn-row">
+      <button class="btn sm primary" @click="serverAct('configtest')">Run Config Test</button>
+      <button class="btn sm" @click="serverAct('retrain')">Retrain Spam Filter</button>
+      <button class="btn sm" @click="serverAct('checkupdate')">Check Mox Updates</button>
+    </div>
+    <pre class="box" style="margin-top:.85rem" x-text="server.output"></pre>
+  </div>
+
+  <!-- DNS Setup modal -->
+  <div class="modal-overlay" x-show="dnsModal.open" x-cloak @click.self="dnsModal.open = false" @keydown.escape.window="dnsModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="'DNS Setup — ' + dnsModal.domain"></h3>
+        <button class="btn sm" @click="dnsModal.open = false">Close</button>
+      </div>
+      <div class="muted" x-show="dnsModal.loading">Checking live DNS &amp; generating records…</div>
+      <div style="color:var(--err)" x-show="dnsModal.error" x-text="dnsModal.error"></div>
+      <div x-show="!dnsModal.loading && !dnsModal.error">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.7rem">
+          <span class="pill" :class="dnsStatusClass" x-text="dnsStatusText"></span>
+          <div class="btn-row">
+            <button class="btn sm" @click="copyText(dnsModal.records, $event.target)">Copy Zone File</button>
+            <button class="btn sm primary" @click="openDns(dnsModal.domain)">Re-check DNS</button>
+          </div>
+        </div>
+        <p class="muted" style="font-size:12px;margin:.2rem 0 .75rem">Add these records at your DNS provider (Cloudflare: set <strong>DNS only / grey cloud</strong> for <code>mail</code> and <code>MX</code>). Multi-line DKIM keys are already merged into one copy-paste string.</p>
+
+        <div class="card" style="padding:.75rem .95rem;margin:.6rem 0 .9rem;background:var(--surface-2)" x-show="dnsModal.issues.length || dnsModal.warnings.length">
+          <template x-for="(x, i) in dnsModal.issues" :key="'i' + i"><div style="color:var(--err);font-size:12px;margin:2px 0" x-text="'✗ ' + x"></div></template>
+          <template x-for="(x, i) in dnsModal.warnings" :key="'w' + i"><div style="color:var(--muted);font-size:12px;margin:2px 0" x-text="'⚠ ' + x"></div></template>
+        </div>
+
+        <div class="stat-label" style="margin:.6rem 0 .35rem" x-text="'Required Records (' + dnsRequired.length + ')'"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:74px">Type</th><th style="width:200px">Host / Name</th><th>Value</th></tr></thead>
+            <tbody>
+              <template x-for="(r, i) in dnsRequired" :key="'r' + i">
+                <tr>
+                  <td><span class="pill accent mono" x-text="r.type"></span></td>
+                  <td class="mono" style="white-space:nowrap">
+                    <strong x-text="r.host"></strong>
+                    <button class="btn sm" style="padding:.08rem .38rem;font-size:11px;margin-left:.3rem" @click="copyText(r.host, $event.target)">Copy</button>
+                  </td>
+                  <td style="min-width:220px;max-width:340px">
+                    <div style="display:flex;align-items:center;gap:.4rem">
+                      <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1" :title="r.value" x-text="(r.priority ? 'prio ' + r.priority + ' · ' : '') + r.value"></span>
+                      <button class="btn sm" style="padding:.08rem .45rem;font-size:11px;flex-shrink:0" @click="copyText(r.value, $event.target)">Copy</button>
+                    </div>
+                    <div class="muted" style="font-size:11px;margin-top:2px" x-show="r.purpose" x-text="r.purpose"></div>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="!dnsRequired.length"><td colspan="3" class="muted">No parsed records — see raw output below.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details style="margin-top:.85rem" x-show="dnsOptional.length">
+          <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:var(--muted);padding:.3rem 0" x-text="'Optional / Auto-discovery / DANE Records (' + dnsOptional.length + ')'"></summary>
+          <div class="table-wrap" style="margin-top:.4rem">
+            <table>
+              <thead><tr><th style="width:74px">Type</th><th style="width:200px">Host / Name</th><th>Value</th></tr></thead>
+              <tbody>
+                <template x-for="(r, i) in dnsOptional" :key="'o' + i">
+                  <tr>
+                    <td><span class="pill mono" x-text="r.type"></span></td>
+                    <td class="mono" style="white-space:nowrap">
+                      <strong x-text="r.host"></strong>
+                      <button class="btn sm" style="padding:.08rem .38rem;font-size:11px;margin-left:.3rem" @click="copyText(r.host, $event.target)">Copy</button>
+                    </td>
+                    <td style="min-width:220px;max-width:340px">
+                      <div style="display:flex;align-items:center;gap:.4rem">
+                        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1" :title="r.value" x-text="(r.priority ? 'prio ' + r.priority + ' · ' : '') + r.value"></span>
+                        <button class="btn sm" style="padding:.08rem .45rem;font-size:11px;flex-shrink:0" @click="copyText(r.value, $event.target)">Copy</button>
+                      </div>
+                      <div class="muted" style="font-size:11px;margin-top:2px" x-show="r.purpose" x-text="r.purpose"></div>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </details>
+
+        <details style="margin-top:.75rem">
+          <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:var(--muted);padding:.3rem 0">Raw Mox Output (check + zone)</summary>
+          <div class="stat-label" style="margin-top:.55rem">DNS Check</div><pre class="box" x-text="dnsModal.check"></pre>
+          <div class="stat-label" style="margin-top:.75rem">Zone Records</div><pre class="box" x-text="dnsModal.records"></pre>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Info modal (new account / domain created / queue dump) -->
+  <div class="modal-overlay" x-show="infoModal.open" x-cloak @click.self="infoModal.open = false" @keydown.escape.window="infoModal.open = false">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 x-text="infoModal.title"></h3>
+        <button class="btn sm" @click="infoModal.open = false">Close</button>
+      </div>
+      <div x-show="infoModal.kind === 'account'">
+        <p><strong>Email / Username:</strong> <span class="mono" x-text="infoModal.email"></span></p>
+        <p><strong>Password:</strong> <span class="mono" x-text="infoModal.password"></span></p>
+        <p class="muted" x-text="`IMAP: ${$store.app.cfg.mail_host}:993 (SSL/TLS) · SMTP: ${$store.app.cfg.mail_host}:465 (SSL/TLS)`"></p>
+      </div>
+      <pre class="box" style="max-height:65vh" x-show="infoModal.kind === 'pre'" x-text="infoModal.text"></pre>
+      <div style="color:var(--err)" x-show="infoModal.kind === 'error'" x-text="infoModal.text"></div>
+    </div>
+  </div>
+</section>

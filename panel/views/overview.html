@@ -1,0 +1,50 @@
+<section x-show="$store.app.tab === 'overview'" x-cloak x-data="overviewView()" @sp:tab.window="if ($event.detail.tab === 'overview') load()">
+  <div class="page-head">
+    <h2>Overview</h2>
+    <button class="btn sm" @click="load()">Refresh</button>
+  </div>
+
+  <div class="muted" x-show="loading && !s">Loading…</div>
+
+  <template x-if="s">
+    <div>
+      <div class="grid">
+        <div class="card">
+          <div class="stat-label">Memory</div>
+          <div class="stat-val" x-text="memPct + '%'"></div>
+          <div class="stat-sub" x-text="fmtBytes(s.mem_used) + ' / ' + fmtBytes(s.mem_total)"></div>
+          <div class="bar"><div :style="'width:' + memPct + '%'"></div></div>
+        </div>
+        <div class="card">
+          <div class="stat-label">Disk (/)</div>
+          <div class="stat-val" x-text="dskPct + '%'"></div>
+          <div class="stat-sub" x-text="fmtBytes(s.disk_used) + ' / ' + fmtBytes(s.disk_total)"></div>
+          <div class="bar"><div :style="'width:' + dskPct + '%'"></div></div>
+        </div>
+        <div class="card">
+          <div class="stat-label">Load Average</div>
+          <div class="stat-val" x-text="s.load[0]"></div>
+          <div class="stat-sub" x-text="s.load.join(' · ') + ' · ' + uptimeText"></div>
+        </div>
+        <div class="card">
+          <div class="stat-label">Resources</div>
+          <div class="stat-val" x-text="s.counts.sites + ' / ' + s.counts.databases"></div>
+          <div class="stat-sub" x-text="`${s.counts.sites} sites · ${s.counts.databases} SQLite · ${s.counts.mail_accounts} mail accounts`"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="stat-label" style="margin-bottom:.65rem">Services</div>
+        <div class="btn-row">
+          <template x-for="[name, state] in Object.entries(s.services)" :key="name">
+            <span class="pill" :class="state === 'active' ? 'ok' : 'bad'" x-text="`● ${name}: ${state}`"></span>
+          </template>
+        </div>
+        <p class="muted" style="margin:.85rem 0 0;font-size:12.5px">
+          No Apache installed. Mox handles public <code>80/443/25/465/993</code> + automatic Let's Encrypt TLS, forwarding web sites to Nginx on
+          <code x-text="'127.0.0.1:' + $store.app.cfg.nginx_port"></code> + PHP-FPM <span x-text="$store.app.cfg.php_version"></span> (ondemand). SQLite uses ~0 MB idle RAM.
+        </p>
+      </div>
+    </div>
+  </template>
+</section>
