@@ -469,6 +469,41 @@ class ShivPanelTests(unittest.TestCase):
                 t.join(timeout=3.0)
             self.assertEqual(received[0], b"imapserve\nall@example.test\n")
 
+    def test_webmail_list_messages_sorts_newest_first(self) -> None:
+        from unittest import mock
+
+        class FakeImap:
+            def select(self, folder, readonly=True):
+                return "OK", [b"2"]
+
+            def uid(self, cmd, *args):
+                if cmd == "SEARCH":
+                    # Intentionally unsorted UIDs (e.g. 2, 10, 5)
+                    return "OK", [b"2 10 5"]
+                if cmd == "FETCH":
+                    return "OK", [
+                        (
+                            b'1 (UID 2 FLAGS () INTERNALDATE "25-Dec-2026 10:00:00 +0000" BODY[HEADER.FIELDS (...)] {20}',
+                            b"Subject: Oldest\r\nDate: Fri, 25 Dec 2026 10:00:00 +0000\r\n\r\n",
+                        ),
+                        (
+                            b'2 (UID 10 FLAGS (\\Seen) INTERNALDATE "26-Dec-2026 09:00:00 +0000" BODY[HEADER.FIELDS (...)] {20}',
+                            b"Subject: Middle\r\nDate: Sat, 26 Dec 2026 09:00:00 +0000\r\n\r\n",
+                        ),
+                        (
+                            b'3 (UID 5 FLAGS () INTERNALDATE "27-Dec-2026 12:00:00 +0000" BODY[HEADER.FIELDS (...)] {20}',
+                            b"Subject: Newest\r\nDate: Sun, 27 Dec 2026 12:00:00 +0000\r\n\r\n",
+                        ),
+                    ]
+                raise AssertionError(f"unexpected cmd {cmd}")
+
+        fake = FakeImap()
+        with mock.patch.object(self.app, "open_mox_imap") as mp:
+            mp.return_value.__enter__.return_value = fake
+            res = self.app.webmail_list_messages("admin@example.test", "Inbox")
+        self.assertEqual([m["subject"] for m in res["messages"]], ["Newest", "Middle", "Oldest"])
+        self.assertEqual([m["uid"] for m in res["messages"]], ["5", "10", "2"])
+
     def test_write_nginx_vhosts_symlink_mode(self) -> None:
         sites = [
             {"domain": "on.example.test", "type": "static", "root": "/var/www/on/public", "proxy_url": "", "enabled": 1},

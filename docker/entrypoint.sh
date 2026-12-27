@@ -110,6 +110,9 @@ panel_domain, panel_port = sys.argv[2], sys.argv[3]
 start, end = "# >>> SHIVPANEL_CORE_START", "# <<< SHIVPANEL_CORE_END"
 
 text = conf_path.read_text()
+# Don't store copies of rejected spam/DMARC/SPF attempts (keeps small VPS disks clean)
+text = re.sub(r"^\t+RejectsMailbox:.*\n?", "", text, flags=re.MULTILINE)
+text = re.sub(r"^(\t+)KeepRejects:\s*true\b", r"\1KeepRejects: false", text, flags=re.MULTILINE)
 text = re.sub(rf"\n?{re.escape(start)}.*?{re.escape(end)}\n?", "\n", text, flags=re.DOTALL).rstrip("\n")
 
 block = f"""{start}

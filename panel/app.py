@@ -1355,6 +1355,28 @@ def webmail_list_folders(address: str) -> list[dict]:
     return folders
 
 
+def _message_sort_ts(msg_date: str, meta: bytes) -> float:
+    """Return Unix timestamp preferring IMAP INTERNALDATE (true arrival time), falling back to Date header."""
+    im = re.search(rb'INTERNALDATE\s+"([^"]+)"', meta)
+    if im:
+        try:
+            dt = email.utils.parsedate_to_datetime(im.group(1).decode("ascii", errors="ignore"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            pass
+    if msg_date:
+        try:
+            dt = email.utils.parsedate_to_datetime(msg_date)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            pass
+    return 0.0
+
+
 def webmail_list_messages(address: str, folder: str, limit: int = 30, offset: int = 0, search: str = "") -> dict:
     limit = max(1, min(100, limit))
     offset = max(0, offset)
@@ -1369,16 +1391,23 @@ def webmail_list_messages(address: str, folder: str, limit: int = 30, offset: in
                 st, uid_data = m.uid("SEARCH", "ALL")
         else:
             st, uid_data = m.uid("SEARCH", "ALL")
-        all_uids = (uid_data[0].decode("ascii", errors="ignore").split() if st == "OK" and uid_data and uid_data[0] else [])
-        all_uids.reverse()  # newest first
+        all_uids = [
+            u for u in (uid_data[0].decode("ascii", errors="ignore").split() if st == "OK" and uid_data and uid_data[0] else [])
+            if u.isdigit()
+        ]
+        # RFC 3501 does not guarantee SEARCH returns UIDs sorted ascending — sort numerically newest first.
+        all_uids.sort(key=int, reverse=True)
         total = len(all_uids)
         page_uids = all_uids[offset:offset + limit]
         messages: list[dict] = []
         if page_uids:
             uid_set = ",".join(page_uids)
-            ft, fdata = m.uid("FETCH", uid_set, "(UID FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE MESSAGE-ID)] BODYSTRUCTURE)")
+            ft, fdata = m.uid(
+                "FETCH",
+                uid_set,
+                "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE MESSAGE-ID)] BODYSTRUCTURE)",
+            )
             if ft == "OK" and fdata:
-                by_uid: dict[str, dict] = {}
                 for item in fdata:
                     if not isinstance(item, tuple) or len(item) < 2:
                         continue
@@ -1389,8 +1418,9 @@ def webmail_list_messages(address: str, folder: str, limit: int = 30, offset: in
                     uid_s = um.group(1).decode("ascii")
                     flags = _parse_imap_flags(meta)
                     hdr = email.message_from_bytes(hdr_bytes, policy=email.policy.default)
+                    date_s = str(hdr.get("Date") or "")
                     has_att = b'"attachment"' in meta.lower() or b'"ATTACHMENT"' in meta
-                    by_uid[uid_s] = {
+                    messages.append({
                         "uid": uid_s,
                         "flags": flags,
                         "seen": "\\Seen" in flags,
@@ -1398,12 +1428,13 @@ def webmail_list_messages(address: str, folder: str, limit: int = 30, offset: in
                         "subject": _decode_mime_header(hdr.get("Subject")) or "(no subject)",
                         "from": _decode_mime_header(hdr.get("From")),
                         "to": _decode_mime_header(hdr.get("To")),
-                        "date": str(hdr.get("Date") or ""),
+                        "date": date_s,
                         "has_attachment": has_att,
-                    }
-                for u in page_uids:
-                    if u in by_uid:
-                        messages.append(by_uid[u])
+                        "_ts": _message_sort_ts(date_s, meta),
+                    })
+                messages.sort(key=lambda x: (x["_ts"], int(x["uid"])), reverse=True)
+                for msg in messages:
+                    msg.pop("_ts", None)
         return {"folder": folder, "messages": messages, "total": total, "limit": limit, "offset": offset}
 
 
